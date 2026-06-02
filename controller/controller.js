@@ -72,7 +72,7 @@ export const chat = async (req, res) => {
 
     // 3. Call LLM
     const response = await client.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
+      model: 'llama-3.1-8b-instant',
       messages,
       temperature: 0.85,
       max_tokens: 200,
