@@ -1,8 +1,11 @@
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
 import chatRouter from './routes/route.js';
+import { connectMongo } from './config/mongo.js';
+import { createSocketServer } from './socket/socket.js';
 
 dotenv.config();
 
@@ -14,12 +17,19 @@ app.use(express.urlencoded({ limit: '100mb', extended: true }));
 app.use(cors());
 app.use(helmet());
 
+// ─── HTTP Routes (kept for backward compatibility) ─────────────────────────────
 app.use('/api/anna', chatRouter);
 
-// ─── Start Server ──────────────────────────────────────────────────────────────
+// ─── Bootstrap ────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3900;
 
-app.listen(PORT, () => {
-  console.log(`Server is running on http://localhost:${PORT}`);
-});
+await connectMongo();
 
+// Shared server — Express and WebSocket on the same port
+const httpServer = http.createServer(app);
+createSocketServer(httpServer);
+
+httpServer.listen(PORT, () => {
+  console.log(`[HTTP] REST  → http://localhost:${PORT}/api/anna`);
+  console.log(`[WS]  Socket → ws://localhost:${PORT}`);
+});
