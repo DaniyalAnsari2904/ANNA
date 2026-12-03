@@ -1,23 +1,33 @@
 import { Message } from '../models/message.model.js';
 
-const HISTORY_LIMIT = 20; // 10 exchanges — tune based on avg token length
+const HISTORY_LIMIT = 20;
+const HISTORY_WINDOW_HOURS = 24;
 
-/**
- * Returns last N messages, oldest-first (correct order for LLM context)
- */
-export const getHistory = async (limit = HISTORY_LIMIT) => {
-  const messages = await Message
-    .find({}, { role: 1, content: 1, _id: 0 })
+export async function getHistory() {
+  const since = new Date(Date.now() - HISTORY_WINDOW_HOURS * 60 * 60 * 1000);
+
+  const messages = await Message.find(
+    { createdAt: { $gte: since }, role: { $in: ['user', 'assistant'] } },
+    { role: 1, content: 1, _id: 0 }
+  )
     .sort({ createdAt: -1 })
-    .limit(limit)
+    .limit(HISTORY_LIMIT)
     .lean();
 
-  return messages.reverse(); // reverse because we fetched DESC, LLM needs ASC
-};
+  return messages.reverse();
+}
 
-/**
- * Bulk insert user + assistant turns atomically
- */
-export const saveMessages = async (turns) => {
-  await Message.insertMany(turns, { ordered: true });
-};
+export async function saveMessages(messages) {
+  await Message.insertMany(messages);
+}
+
+// Returns createdAt of the last user message BEFORE the current one
+export async function getLastUserMessageTime() {
+  const last = await Message.findOne(
+    { role: 'user' },
+    { createdAt: 1 },
+    { sort: { createdAt: -1 } }
+  ).lean();
+
+  return last?.createdAt ?? null;
+}

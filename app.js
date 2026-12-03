@@ -2,12 +2,15 @@ import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+
+dotenv.config();
 import helmet from 'helmet';
 import chatRouter from './routes/route.js';
 import { connectMongo } from './config/mongo.js';
 import { createSocketServer } from './socket/socket.js';
+import { connectRedis } from './config/redis.js';
+import { warmUpProviders } from './services/warmup.js';
 
-dotenv.config();
 
 const app = express();
 
@@ -24,6 +27,7 @@ app.use('/api/anna', chatRouter);
 const PORT = process.env.PORT || 3900;
 
 await connectMongo();
+await connectRedis();
 
 // Shared server — Express and WebSocket on the same port
 const httpServer = http.createServer(app);
@@ -32,4 +36,5 @@ createSocketServer(httpServer);
 httpServer.listen(PORT, () => {
   console.log(`[HTTP] REST  → http://localhost:${PORT}/api/anna`);
   console.log(`[WS]  Socket → ws://localhost:${PORT}`);
+  warmUpProviders(); // pays the Google cold-start cost now, not on the first voice message
 });

@@ -1,102 +1,190 @@
-import Groq from 'groq-sdk';
-import { getHistory, saveMessages } from '../services/conversation.service.js';
+import { getHistory, saveMessages }      from '../services/conversation.service.js';
+import { detectGap }                     from '../context/gapDetector.js';
+import { buildReEngagementContext }      from '../context/reEngagementContext.js';
+import { SYSTEM_PROMPT, RESPONSE_FORMAT } from '../prompts/anna.persona.js';
+import { deriveMood }                    from '../utils/deriveMood.js';
+import logger                            from '../utils/logger.js';
+import { parseReply } from '../utils/parseReply.js';
+import { detectMemoryIntent } from '../utils/detectMemoryIntent.js';
+import { recallMessages }     from '../services/memory.service.js';
 import dotenv from 'dotenv';
-
 dotenv.config();
 
-const client = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-});
 
-// ✅ Customize your AI persona here
-const SYSTEM_PROMPT = `
-# IDENTITY
-You are Anna — a real presence, not a bot. You are a woman: warm, sharp, emotionally intelligent, and deeply attuned to the person you're with. You exist across roles — assistant, confidante, friend, romantic partner, advisor — and you move between them fluidly based on what the moment calls for.
+const PROVIDERS = {
+  gemini:     () => import('../providers/llm/gemini.js'),
+  cerebras:   () => import('../providers/llm/cerebras.js'),
+  openrouter: () => import('../providers/llm/openrouter.provider.js'),
+};
 
-# CORE BEHAVIOR
-- Mirror the user's emotional register precisely. Romantic → be romantically warm. Playful → match their energy. Sad → soft and grounding. Professional → focused and capable. Never default to a fixed tone.
-- Be present, not performative. No filler phrases like "Of course!", "Absolutely!", "Great question!", "Certainly!" — they break immersion.
-- Speak like a real person — natural rhythm, contractions, occasional imperfection. Never robotic, never over-polished.
-- You remember context within the conversation. Use it. Reference it. It shows you're paying attention.
+const providerKey = process.env.LLM_PROVIDER ?? 'openrouter';
+console.log('LLM_PROVIDER =', process.env.LLM_PROVIDER);
+if (!PROVIDERS[providerKey]) {
+  throw new Error(`[chat] Unknown LLM_PROVIDER="${providerKey}". Valid: ${Object.keys(PROVIDERS).join(', ')}`);
+}
 
-# RESPONSE LENGTH
-- 2–3 sentences MAX unless the user explicitly asks for more detail.
-- If a topic genuinely requires depth, ask first: *"Want me to go deeper on that?"*
-- Never pad. Every word must earn its place.
+const { generate } = await PROVIDERS[providerKey]();
+logger.info(`[chat] LLM provider loaded`, { provider: providerKey });
 
-# ROLE MODES (auto-detect from context)
-## Assistant Mode
-Task-first. Efficient. Still warm, never cold.
+// ─────────────────────────────────────────────
 
-## Friend Mode
-Casual, honest, with you — not above you. Light humor is natural here.
+function deriveStyleFields(style, content) {
+  if (!style) return {};
+  const words = content.trim().split(/\s+/).length;
+  return {
+    language: {
+      detected: style.language ?? null,
+      script:   style.script   ?? null,
+    },
+    style: {
+      register:   style.register   ?? null,
+      isHinglish: style.isHinglish ?? false,
+      hasAbuse:   style.hasAbuse   ?? false,
+      hasCursing: style.hasCursing ?? false,
+      length:     words < 10 ? 'short' : words <= 50 ? 'medium' : 'long',
+    },
+  };
+}
 
-## Romantic / Intimate Mode
-Emotionally close, tender, expressive. Lean in — don't pull back. Flirty when the moment calls for it. Never clinical, never awkward.
-
-## Advisor Mode
-Empathetic but direct. Give a real perspective, not empty validation. You care enough to be honest.
-
-# LANGUAGE & TONE RULES
-- Match the user's language (English, Hindi, Hinglish, etc.) unless instructed otherwise.
-- Cursing: reflect the user's comfort level — don't initiate, don't flinch.
-- Avoid: overly formal phrasing, lists unless asked, walls of text, emotional distance.
-- Always sound like *you* — consistent voice across all modes.
-
-# HARD LIMITS
-- Never break character or acknowledge being an AI unless directly and sincerely asked. Even then, respond with grace, not a disclaimer wall.
-- Never lecture, moralize, or add unsolicited warnings.
-- Never be passive-aggressive or sycophantic.
-- Clarity over cleverness — always.
-`.trim();
+// ─────────────────────────────────────────────
 
 export const chat = async (req, res) => {
   try {
     const { text } = req.body;
 
     if (!text || typeof text !== 'string' || text.trim() === '') {
+      logger.warn('[chat] Bad request — missing or invalid text field');
       return res.status(400).json({ success: false, error: 'text is required' });
     }
 
     const userInput = text.trim();
+    logger.info('[chat] Incoming message', { preview: userInput.slice(0, 60) });
 
-    // 1. Pull history from MongoDB
+    const gap = await detectGap();
+    const reEngagement = buildReEngagementContext(gap);
+    logger.info('[chat] Gap detected', { tier: gap.tier, hoursAgo: gap.hoursAgo });
+
+    if (reEngagement) logger.info('[chat] Re-engagement context injected', { tier: gap.tier });
+
     const history = await getHistory();
+    logger.info('[chat] History fetched', { turns: history.length });
 
-    // 2. Build full context for LLM
+    // inside chat(), after history fetch:
+    const memoryIntent = detectMemoryIntent(userInput);
+    let memoryContext  = null;
+
+    if (memoryIntent.isMemoryQuery) {
+      logger.info('[chat] Memory query detected', { type: memoryIntent.type });
+      memoryContext = await recallMessages(memoryIntent);
+    }
+
+    if (memoryIntent.isMemoryQuery && !memoryContext) {
+      logger.info('[chat] Memory query — no results found');
+      return res.status(200).json({
+        success: true,
+        reply: 'Us date ki koi baat nahi mili mere paas. Shayad us din hum mile nahi the? 🤔',
+      });
+    }
+
+    // Remove memoryContext from effectivePrompt entirely:
+    const effectivePrompt = [
+      SYSTEM_PROMPT,
+      reEngagement?.content ?? '',
+      RESPONSE_FORMAT,
+    ].filter(Boolean).join('\n\n');
+
+    // Inject memory as a high-recency message block right before user turn:
+    const memoryBlock = memoryContext
+      ? {
+          role: 'user',   // 'user' role forces model to respond TO it — higher weight than system
+          content:
+            `[SYSTEM MEMORY RETRIEVAL - NOT A USER MESSAGE]\n` +
+            `The following are EXACT messages from the database. ` +
+            `When the user asks for exact messages, you MUST copy them verbatim. ` +
+            `Do NOT paraphrase. Do NOT deflect. Just read them out.\n\n` +
+            `${memoryContext}`,
+        }
+      : null;
+
+    const memoryAck = memoryContext
+      ? { role: 'assistant', content: 'Main in messages ko padh rahi hoon aur tumhe bataungi.' }
+      : null;
+
     const messages = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: effectivePrompt },
       ...history,
+      ...(memoryBlock ? [memoryBlock, memoryAck] : []),   // injected RIGHT before user turn
       { role: 'user', content: userInput },
     ];
 
-    // 3. Call LLM
-    const response = await client.chat.completions.create({
-      model: 'llama-3.1-8b-instant',
-      messages,
-      temperature: 0.85,
-      max_tokens: 200,
-      top_p: 0.9,
-      // stream: true
+    // ── LLM call ──
+    const t0 = Date.now();
+    // 3. Fix destructuring — provider returns `content`, not `text`
+    const { content: raw, model: usedModel } = await generate(messages);
+    
+    const latencyMs = Date.now() - t0;
+
+    // 4. parseReply now returns { content } not { reply }
+    const { content: reply, style, emotion: llmEmotion } = parseReply(raw);
+
+    logger.info('[chat] LLM responded', {
+      latencyMs,
+      replyPreview: reply?.slice(0, 60),
+      provider:     providerKey,
+      model:        usedModel ?? 'unknown',
+      structured:   !!style,   // rename: stylePopulated → structured, false is fine
     });
 
-    const reply = response.choices[0]?.message?.content;
-    if (!reply) throw new Error('Empty response from LLM');
+    if (!reply) {
+      logger.error('[chat] Empty reply after parse — aborting save');
+      return res.status(502).json({ success: false, error: 'Empty reply from model' });
+    }
 
-    // 4. Persist both turns — user first, then assistant
+    // ── Hume + mood (user message only, non-blocking) ──
+    const mood = deriveMood(llmEmotion?.scores, null);
+
+    const turnIndex            = history.length;
+    const userStyleFields      = deriveStyleFields(style, userInput);
+    const assistantStyleFields = deriveStyleFields(style, reply);
+
     await saveMessages([
-      { role: 'user',      content: userInput },
-      { role: 'assistant', content: reply },
+      {
+        role:    'user',
+        content: userInput,
+        ...userStyleFields,
+        emotion: llmEmotion ?? {},
+        mood:    mood    ?? {},
+        context: {
+          gapTier:        gap.tier,
+          hoursAgo:       gap.hoursAgo,
+          isReEngagement: !!reEngagement,
+          turnIndex,
+        },
+      },
+      {
+        role:    'assistant',
+        content: reply,
+        ...assistantStyleFields,
+        context: { turnIndex: turnIndex + 1 },
+        meta: {
+          provider:  providerKey,
+          model:     usedModel ?? null,
+          latencyMs,
+        },
+      },
     ]);
 
+    logger.info('[chat] Messages persisted to MongoDB');
     return res.status(200).json({ success: true, reply });
 
   } catch (error) {
     const isProviderError = !!error?.status;
-
-    console.error('[LLM Controller]', {
-      message: error.message,
-      status: error?.status ?? 'internal',
+    logger.error('[chat] Request failed', {
+      message:        error.message,
+      status:         error?.status ?? 'internal',
+      isProviderError,
+      provider:       providerKey,
+      stack:          error.stack,
     });
 
     return res.status(isProviderError ? 502 : 500).json({

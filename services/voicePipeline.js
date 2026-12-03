@@ -1,0 +1,74 @@
+import logger from '../utils/logger.js';
+import { toSpokenText } from '../utils/speechText.js';
+import { getSttProvider } from '../providers/stt/index.js';
+import { getTtsProvider } from '../providers/tts/index.js';
+
+const MAX_AUDIO_BYTES = Number(process.env.MAX_AUDIO_BYTES ?? 5 * 1024 * 1024);
+
+const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
+
+/**
+ * input:   { type: 'text', text } | { type: 'audio', mimeType, data /* base64 *\/ }
+ * runChat: async ({ ...context, message, inputModality }) -> { reply, interactionId? }
+ * Output modality mirrors input modality.
+ */
+export const processInteraction = async ({ input, context, runChat }) => {
+  const t0 = Date.now();
+  const inputModality = input.type;
+  const timings = {};
+  let userText;
+  let stt = null;
+
+  if (inputModality === 'audio') {
+    const audio = Buffer.from(input.data ?? '', 'base64');
+    if (!audio.length) throw fail('Empty audio payload', 400, 'EMPTY_AUDIO');
+    if (audio.length > MAX_AUDIO_BYTES) throw fail('Audio too large', 413, 'AUDIO_TOO_LARGE');
+
+    const t = Date.now();
+    stt = await (await getSttProvider()).transcribe(audio, { mimeType: input.mimeType });
+    timings.sttMs = Date.now() - t;
+    stt.audioBytes = audio.length;
+    userText = stt.text;
+    if (!userText) throw fail('No speech detected', 422, 'NO_SPEECH');
+  } else if (inputModality === 'text') {
+    userText = String(input.text ?? '').trim();
+    if (!userText) throw fail('Empty message', 400, 'EMPTY_TEXT');
+  } else {
+    throw fail(`Unsupported input type: ${inputModality}`, 400, 'BAD_TYPE');
+  }
+
+  const tChat = Date.now();
+  const chatResult = await runChat({ ...context, message: userText, inputModality });
+  timings.llmMs = Date.now() - tChat;
+  const replyText = chatResult.reply;
+
+  let outputModality = inputModality;
+  let replyAudio = null;
+  let tts = null;
+  let degraded = false;
+
+  if (inputModality === 'audio') {
+    const spoken = toSpokenText(replyText);
+    if (spoken) {
+      const t = Date.now();
+      try {
+        replyAudio = await (await getTtsProvider()).synthesize(spoken);
+        timings.ttsMs = Date.now() - t;
+        tts = { provider: replyAudio.provider, voice: replyAudio.voice, chars: replyAudio.chars, spokenText: spoken };
+      } catch (err) {
+        // Never lose the answer because TTS failed: degrade to text
+        logger.error('[voice] TTS failed, degrading to text', { message: err.message });
+        outputModality = 'text';
+        degraded = true;
+      }
+    } else {
+      outputModality = 'text';
+      degraded = true;
+    }
+  }
+
+  timings.totalMs = Date.now() - t0;
+  logger.info('[voice] Interaction complete', { inputModality, outputModality, degraded, ...timings });
+
+  return { inputModality, outputModality, degraded, userText, replyText, replyAudio, stt, tts, timings, chatResult };
+};

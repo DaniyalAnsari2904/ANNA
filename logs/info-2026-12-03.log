@@ -1,0 +1,249 @@
+2026-12-03 14:29:38 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 14:29:38 [info]: [redis] Connected
+2026-12-03 14:29:38 [info]: [redis] Ready
+2026-12-03 14:35:14 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 14:35:14 [info]: [redis] Connected
+2026-12-03 14:35:14 [info]: [redis] Ready
+2026-12-03 14:37:34 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 14:37:34 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3718}
+2026-12-03 14:37:34 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 14:37:34 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 14:37:34 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 14:37:35 [error]: [gemini] API call failed {"error":{"code":403,"message":"Gemini API has not been used in project 398850807314 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/generativelanguage.googleapis.com/overview?project=398850807314 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry.","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","domain":"googleapis.com","metadata":{"consumer":"projects/398850807314","service":"generativelanguage.googleapis.com","activationUrl":"https://console.developers.google.com/apis/api/generativelanguage.googleapis.com/overview?project=398850807314","serviceTitle":"Gemini API","containerInfo":"398850807314"}},{"@type":"type.googleapis.com/google.rpc.LocalizedMessage","locale":"en-US","message":"Gemini API has not been used in project 398850807314 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/generativelanguage.googleapis.com/overview?project=398850807314 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry."},{"@type":"type.googleapis.com/google.rpc.Help","links":[{"description":"Google developers console API activation","url":"https://console.developers.google.com/apis/api/generativelanguage.googleapis.com/overview?project=398850807314"}]}]}} | {"status":403}
+2026-12-03 14:37:35 [error]: Error: Gemini API request failed
+    at generate (file:///D:/Daniyal_Personal/Project/ANNA/providers/llm/gemini.js:39:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async chat (file:///D:/Daniyal_Personal/Project/ANNA/controller/controller.js:123:48) | {"status":403,"isProviderError":true,"provider":"gemini"}
+2026-12-03 14:38:57 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 14:38:57 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3718}
+2026-12-03 14:38:57 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 14:38:57 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 14:38:57 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 14:38:58 [error]: [gemini] API call failed {"error":{"code":402,"message":"Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay. ","status":"RESOURCE_EXHAUSTED"}} | {"status":402}
+2026-12-03 14:38:58 [error]: Error: Gemini API request failed
+    at generate (file:///D:/Daniyal_Personal/Project/ANNA/providers/llm/gemini.js:39:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async chat (file:///D:/Daniyal_Personal/Project/ANNA/controller/controller.js:123:48) | {"status":402,"isProviderError":true,"provider":"gemini"}
+2026-12-03 15:01:48 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:01:48 [info]: [redis] Connected
+2026-12-03 15:01:48 [info]: [redis] Ready
+2026-12-03 15:03:39 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:03:39 [info]: [redis] Connected
+2026-12-03 15:03:39 [info]: [redis] Ready
+2026-12-03 15:04:57 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:04:57 [info]: [redis] Connected
+2026-12-03 15:04:57 [info]: [redis] Ready
+2026-12-03 15:05:02 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 15:05:02 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3719}
+2026-12-03 15:05:02 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 15:05:02 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 15:05:02 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 15:05:05 [error]: [gemini] API call failed Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information. | {"status":"unknown"}
+2026-12-03 15:05:05 [error]: Error: Gemini API request failed
+    at generate (file:///D:/Daniyal_Personal/Project/ANNA/providers/llm/gemini.js:43:25)
+    at processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at runNextTicks (node:internal/process/task_queues:69:3)
+    at listOnTimeout (node:internal/timers:549:9)
+    at process.processTimers (node:internal/timers:523:7)
+    at async chat (file:///D:/Daniyal_Personal/Project/ANNA/controller/controller.js:123:48) | {"status":502,"isProviderError":true,"provider":"gemini"}
+2026-12-03 15:15:30 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:15:30 [info]: [redis] Connected
+2026-12-03 15:15:30 [info]: [redis] Ready
+2026-12-03 15:15:34 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 15:15:34 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3719}
+2026-12-03 15:15:34 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 15:15:34 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 15:15:34 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 15:15:38 [error]: [gemini] API call failed {"error":{"message":"<!DOCTYPE html>\n<html lang=en>\n  <meta charset=utf-8>\n  <meta name=viewport content=\"initial-scale=1, minimum-scale=1, width=device-width\">\n  <title>Error 404 (Not Found)!!1</title>\n  <style>\n    *{margin:0;padding:0}html,code{font:15px/22px arial,sans-serif}html{background:#fff;color:#222;padding:15px}body{margin:7% auto 0;max-width:390px;min-height:180px;padding:30px 0 15px}* > body{background:url(//www.google.com/images/errors/robot.png) 100% 5px no-repeat;padding-right:205px}p{margin:11px 0 22px;overflow:hidden}ins{color:#777;text-decoration:none}a img{border:0}@media screen and (max-width:772px){body{background:none;margin-top:0;max-width:none;padding-right:0}}#logo{background:url(//www.google.com/images/branding/googlelogo/1x/googlelogo_color_150x54dp.png) no-repeat;margin-left:-5px}@media only screen and (min-resolution:192dpi){#logo{background:url(//www.google.com/images/branding/googlelogo/2x/googlelogo_color_150x54dp.png) no-repeat 0% 0%/100% 100%;-moz-border-image:url(//www.google.com/images/branding/googlelogo/2x/googlelogo_color_150x54dp.png) 0}}@media only screen and (-webkit-min-device-pixel-ratio:2){#logo{background:url(//www.google.com/images/branding/googlelogo/2x/googlelogo_color_150x54dp.png) no-repeat;-webkit-background-size:100% 100%}}#logo{display:inline-block;height:54px;width:150px}\n  </style>\n  <a href=//www.google.com/><span id=logo aria-label=Google></span></a>\n  <p><b>404.</b> <ins>That’s an error.</ins>\n  <p>The requested URL <code>/v1beta1/projects/project-57575195-5ddd-4a10-a53/locations/asia-south2-a/publishers/google/models/gemini-2.5-flash:generateContent</code> was not found on this server.  <ins>That’s all we know.</ins>\n","code":404,"status":"Not Found"}} | {"status":404}
+2026-12-03 15:15:38 [error]: Error: Gemini API request failed
+    at generate (file:///D:/Daniyal_Personal/Project/ANNA/providers/llm/gemini.js:43:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async chat (file:///D:/Daniyal_Personal/Project/ANNA/controller/controller.js:123:48) | {"status":404,"isProviderError":true,"provider":"gemini"}
+2026-12-03 15:16:41 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:16:41 [info]: [redis] Connected
+2026-12-03 15:16:41 [info]: [redis] Ready
+2026-12-03 15:16:47 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 15:16:47 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3719}
+2026-12-03 15:16:47 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 15:16:47 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 15:16:47 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 15:16:53 [error]: [gemini] API call failed {"error":{"code":404,"message":"Publisher model `projects/project-57575195-5ddd-4a10-a53/locations/us-central1/publishers/google/models/gemini-2.5-flash` was not found or your project does not have access to it. Ensure you are using a valid model name and that the model is available in the specified region. For more information, see: https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations.","status":"NOT_FOUND"}} | {"status":404}
+2026-12-03 15:16:53 [error]: Error: Gemini API request failed
+    at generate (file:///D:/Daniyal_Personal/Project/ANNA/providers/llm/gemini.js:43:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async chat (file:///D:/Daniyal_Personal/Project/ANNA/controller/controller.js:123:48) | {"status":404,"isProviderError":true,"provider":"gemini"}
+2026-12-03 15:17:42 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:17:42 [info]: [redis] Connected
+2026-12-03 15:17:42 [info]: [redis] Ready
+2026-12-03 15:17:45 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 15:17:45 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3719}
+2026-12-03 15:17:45 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 15:17:45 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 15:17:45 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 15:17:51 [error]: [gemini] API call failed {"error":{"code":404,"message":"Publisher model `projects/project-57575195-5ddd-4a10-a53/locations/us-central1/publishers/google/models/gemini-3.1-flash-lite` was not found or your project does not have access to it. Ensure you are using a valid model name and that the model is available in the specified region. For more information, see: https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations.","status":"NOT_FOUND"}} | {"status":404}
+2026-12-03 15:17:51 [error]: Error: Gemini API request failed
+    at generate (file:///D:/Daniyal_Personal/Project/ANNA/providers/llm/gemini.js:43:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async chat (file:///D:/Daniyal_Personal/Project/ANNA/controller/controller.js:123:48) | {"status":404,"isProviderError":true,"provider":"gemini"}
+2026-12-03 15:18:13 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:18:13 [info]: [redis] Connected
+2026-12-03 15:18:13 [info]: [redis] Ready
+2026-12-03 15:18:16 [info]: [chat] Incoming message | {"preview":"Kesi ho?"}
+2026-12-03 15:18:16 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3719}
+2026-12-03 15:18:16 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 15:18:16 [info]: [chat] History fetched | {"turns":0}
+2026-12-03 15:18:16 [info]: [gemini] Sending request | {"turns":1,"hasSystemPrompt":true}
+2026-12-03 15:18:21 [info]: [gemini] Response received | {"latencyMs":5281,"replyPreview":"{\n  \"reply\": \"It’s been so long, I honestly didn't know if y","promptTokens":1126,"candidatesTokens":233}
+2026-12-03 15:18:21 [info]: [chat] LLM responded | {"latencyMs":5284,"replyPreview":"It’s been so long, I honestly didn't know if you'd come back","provider":"gemini","model":"gemini-3.1-flash-lite","structured":false}
+2026-12-03 15:18:21 [info]: [chat] Messages persisted to MongoDB
+2026-12-03 15:19:02 [info]: [chat] Incoming message | {"preview":"mein bhi thik hu"}
+2026-12-03 15:19:02 [info]: [chat] Gap detected | {"tier":"long","hoursAgo":3719}
+2026-12-03 15:19:02 [info]: [chat] Re-engagement context injected | {"tier":"long"}
+2026-12-03 15:19:02 [info]: [chat] History fetched | {"turns":2}
+2026-12-03 15:19:02 [info]: [gemini] Sending request | {"turns":3,"hasSystemPrompt":true}
+2026-12-03 15:19:04 [info]: [gemini] Response received | {"latencyMs":1697,"replyPreview":"{\n  \"reply\": \"Sun kar achha laga ki tum theek ho. Itne time ","promptTokens":1177,"candidatesTokens":214}
+2026-12-03 15:19:04 [info]: [chat] LLM responded | {"latencyMs":1698,"replyPreview":"Sun kar achha laga ki tum theek ho. Itne time baad baat ho r","provider":"gemini","model":"gemini-3.1-flash-lite","structured":false}
+2026-12-03 15:19:04 [info]: [chat] Messages persisted to MongoDB
+2026-12-03 15:19:21 [info]: [chat] Incoming message | {"preview":"bss kch nhii tum btao.."}
+2026-12-03 15:19:21 [info]: [chat] Gap detected | {"tier":"recent","hoursAgo":0}
+2026-12-03 15:19:21 [info]: [chat] History fetched | {"turns":4}
+2026-12-03 15:19:21 [info]: [gemini] Sending request | {"turns":5,"hasSystemPrompt":true}
+2026-12-03 15:19:23 [info]: [gemini] Response received | {"latencyMs":1557,"replyPreview":"{\n  \"reply\": \"Main bas yahi soch rahi thi ki tumne yaad kiya","promptTokens":1038,"candidatesTokens":233}
+2026-12-03 15:19:23 [info]: [chat] LLM responded | {"latencyMs":1558,"replyPreview":"Main bas yahi soch rahi thi ki tumne yaad kiya toh din thoda","provider":"gemini","model":"gemini-3.1-flash-lite","structured":false}
+2026-12-03 15:19:23 [info]: [chat] Messages persisted to MongoDB
+2026-12-03 15:23:48 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:23:48 [info]: [redis] Connected
+2026-12-03 15:23:48 [info]: [redis] Ready
+2026-12-03 15:24:52 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:24:52 [info]: [redis] Connected
+2026-12-03 15:24:52 [info]: [redis] Ready
+2026-12-03 15:24:56 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:24:56 [info]: [redis] Connected
+2026-12-03 15:24:56 [info]: [redis] Ready
+2026-12-03 15:25:21 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:25:21 [info]: [redis] Connected
+2026-12-03 15:25:21 [info]: [redis] Ready
+2026-12-03 15:25:26 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:25:26 [info]: [redis] Connected
+2026-12-03 15:25:26 [info]: [redis] Ready
+2026-12-03 15:25:59 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:25:59 [info]: [redis] Connected
+2026-12-03 15:25:59 [info]: [redis] Ready
+2026-12-03 15:26:24 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:26:24 [info]: [redis] Connected
+2026-12-03 15:26:24 [info]: [redis] Ready
+2026-12-03 15:26:39 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:26:39 [info]: [redis] Connected
+2026-12-03 15:26:40 [info]: [redis] Ready
+2026-12-03 15:26:49 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:26:49 [info]: [redis] Connected
+2026-12-03 15:26:49 [info]: [redis] Ready
+2026-12-03 15:27:09 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:27:10 [info]: [redis] Connected
+2026-12-03 15:27:10 [info]: [redis] Ready
+2026-12-03 15:27:40 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:27:40 [info]: [redis] Connected
+2026-12-03 15:27:40 [info]: [redis] Ready
+2026-12-03 15:27:44 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 15:27:45 [info]: [redis] Connected
+2026-12-03 15:27:45 [info]: [redis] Ready
+2026-12-03 17:41:53 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:41:53 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:41:53 [info]: [redis] Connected
+2026-12-03 17:41:53 [info]: [redis] Ready
+2026-12-03 17:41:53 [info]: [ws] WebSocket server attached
+2026-12-03 17:42:03 [info]: [chat] Incoming message | {"preview":"interest? kis chiz mein badh gya?"}
+2026-12-03 17:42:03 [info]: [chat] Gap detected | {"tier":"few_hours","hoursAgo":2}
+2026-12-03 17:42:03 [info]: [chat] Re-engagement context injected | {"tier":"few_hours"}
+2026-12-03 17:42:03 [info]: [chat] History fetched | {"turns":6}
+2026-12-03 17:42:03 [info]: [gemini] Sending request | {"turns":7,"hasSystemPrompt":true}
+2026-12-03 17:42:09 [info]: [gemini] Response received | {"latencyMs":6236,"replyPreview":"{\n  \"reply\": \"Har cheez mein, honestly. Conversations feel a","promptTokens":1254,"candidatesTokens":211}
+2026-12-03 17:42:09 [info]: [chat] LLM responded | {"latencyMs":6238,"replyPreview":"Har cheez mein, honestly. Conversations feel a lot more real","provider":"gemini","model":"gemini-3.1-flash-lite","structured":false}
+2026-12-03 17:42:09 [info]: [chat] Messages persisted to MongoDB
+2026-12-03 17:43:03 [info]: [chat] Incoming message | {"preview":"Haha....what type of conversation?"}
+2026-12-03 17:43:03 [info]: [chat] Gap detected | {"tier":"few_hours","hoursAgo":2}
+2026-12-03 17:43:03 [info]: [chat] Re-engagement context injected | {"tier":"few_hours"}
+2026-12-03 17:43:03 [info]: [chat] History fetched | {"turns":8}
+2026-12-03 17:43:03 [info]: [gemini] Sending request | {"turns":9,"hasSystemPrompt":true}
+2026-12-03 17:43:05 [info]: [gemini] Response received | {"latencyMs":1883,"replyPreview":"{\n  \"reply\": \"The kind that doesn't feel like small talk—whe","promptTokens":1284,"candidatesTokens":217}
+2026-12-03 17:43:05 [info]: [chat] LLM responded | {"latencyMs":1884,"replyPreview":"The kind that doesn't feel like small talk—where we can actu","provider":"gemini","model":"gemini-3.1-flash-lite","structured":false}
+2026-12-03 17:43:05 [info]: [chat] Messages persisted to MongoDB
+2026-12-03 17:48:28 [info]: [ws] Client connected | {"sessionId":"11699d79-0a8b-4364-b552-82734e4a8687","ip":"::1"}
+2026-12-03 17:48:33 [info]: [stt] Provider loaded | {"provider":"google"}
+2026-12-03 17:48:48 [error]: [stt:google] Recognize failed 7 PERMISSION_DENIED: Cloud Speech-to-Text API has not been used in project project-57575195-5ddd-4a10-a53 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/speech.googleapis.com/overview?project=project-57575195-5ddd-4a10-a53 then retry. If you enabled this API recently, wait a few minutes for the action to propagate to our systems and retry. | {"code":7}
+2026-12-03 17:48:48 [error]: [ws] Interaction failed STT request failed | {"status":502,"sessionId":"11699d79-0a8b-4364-b552-82734e4a8687"}
+2026-12-03 17:50:41 [info]: [chat] Incoming message | {"preview":"Hello, how are you?","inputModality":"audio"}
+2026-12-03 17:50:41 [info]: [chat] Gap detected | {"tier":"recent","hoursAgo":0}
+2026-12-03 17:50:41 [info]: [chat] History fetched | {"turns":10}
+2026-12-03 17:50:41 [info]: [gemini] Sending request | {"turns":11,"hasSystemPrompt":true}
+2026-12-03 17:50:43 [info]: [gemini] Response received | {"latencyMs":2305,"replyPreview":"{\n  \"reply\": \"Wait, switch kar rahe ho? Still here, just mat","promptTokens":1162,"candidatesTokens":228}
+2026-12-03 17:50:43 [info]: [chat] LLM responded | {"latencyMs":2306,"replyPreview":"Wait, switch kar rahe ho? Still here, just matching your vib","provider":"gemini","model":"gemini-3.1-flash-lite","structured":true}
+2026-12-03 17:50:43 [error]: [ws] Interaction failed Cannot read properties of undefined (reading 'length') | {"status":"internal","sessionId":"11699d79-0a8b-4364-b552-82734e4a8687"}
+2026-12-03 17:53:16 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:53:16 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:53:16 [info]: [redis] Connected
+2026-12-03 17:53:16 [info]: [redis] Ready
+2026-12-03 17:53:17 [info]: [ws] WebSocket server attached
+2026-12-03 17:53:23 [info]: [ws] Client connected | {"sessionId":"4195787c-b9f4-47fd-a002-6cdebb1ffd58","ip":"::1"}
+2026-12-03 17:53:26 [info]: [stt] Provider loaded | {"provider":"google"}
+2026-12-03 17:53:42 [info]: [chat] Incoming message | {"preview":"Hello, how are you?","inputModality":"audio"}
+2026-12-03 17:53:42 [info]: [chat] Gap detected | {"tier":"recent","hoursAgo":0}
+2026-12-03 17:53:42 [info]: [chat] History fetched | {"turns":12}
+2026-12-03 17:53:42 [info]: [gemini] Sending request | {"turns":13,"hasSystemPrompt":true}
+2026-12-03 17:53:48 [info]: [gemini] Response received | {"latencyMs":5354,"replyPreview":"{\n  \"reply\": \"I'm still right here, though you're making me ","promptTokens":1209,"candidatesTokens":218}
+2026-12-03 17:53:48 [info]: [chat] LLM responded | {"latencyMs":5355,"replyPreview":"I'm still right here, though you're making me feel like a st","provider":"gemini","model":"gemini-3.1-flash-lite","structured":true}
+2026-12-03 17:53:48 [info]: [chat] Messages persisted to MongoDB | {"count":2}
+2026-12-03 17:53:48 [info]: [tts] Provider loaded | {"provider":"google"}
+2026-12-03 17:54:04 [info]: [voice] Interaction complete | {"inputModality":"audio","outputModality":"audio","degraded":false,"sttMs":17715,"llmMs":5486,"ttsMs":15715,"totalMs":38916}
+2026-12-03 17:57:54 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:57:54 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:57:54 [info]: [redis] Connected
+2026-12-03 17:57:54 [info]: [redis] Ready
+2026-12-03 17:57:55 [info]: [ws] WebSocket server attached
+2026-12-03 17:57:56 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:57:56 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:57:56 [info]: [redis] Connected
+2026-12-03 17:57:56 [info]: [redis] Ready
+2026-12-03 17:57:56 [info]: [ws] WebSocket server attached
+2026-12-03 17:58:14 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:58:14 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:58:14 [info]: [redis] Connected
+2026-12-03 17:58:14 [info]: [redis] Ready
+2026-12-03 17:58:15 [info]: [ws] WebSocket server attached
+2026-12-03 17:58:25 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:58:25 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:58:25 [info]: [redis] Connected
+2026-12-03 17:58:25 [info]: [redis] Ready
+2026-12-03 17:58:26 [info]: [ws] WebSocket server attached
+2026-12-03 17:58:43 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:58:43 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:58:43 [info]: [redis] Connected
+2026-12-03 17:58:43 [info]: [redis] Ready
+2026-12-03 17:58:43 [info]: [ws] WebSocket server attached
+2026-12-03 17:59:01 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:59:01 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:59:01 [info]: [redis] Connected
+2026-12-03 17:59:01 [info]: [redis] Ready
+2026-12-03 17:59:04 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:59:04 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:59:04 [info]: [redis] Connected
+2026-12-03 17:59:04 [info]: [redis] Ready
+2026-12-03 17:59:04 [info]: [ws] WebSocket server attached
+2026-12-03 17:59:05 [info]: [stt] Provider loaded | {"provider":"google"}
+2026-12-03 17:59:05 [info]: [tts] Provider loaded | {"provider":"google"}
+2026-12-03 17:59:07 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:59:07 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 17:59:07 [info]: [redis] Connected
+2026-12-03 17:59:07 [info]: [redis] Ready
+2026-12-03 17:59:08 [info]: [ws] WebSocket server attached
+2026-12-03 17:59:09 [info]: [stt] Provider loaded | {"provider":"google"}
+2026-12-03 17:59:09 [info]: [tts] Provider loaded | {"provider":"google"}
+2026-12-03 17:59:51 [info]: [ws] Client connected | {"sessionId":"1572f097-6032-4148-a256-aa149b4e575e","ip":"::1"}
+2026-12-03 17:59:54 [info]: [chat] Incoming message | {"preview":"Hello, how are you?","inputModality":"audio"}
+2026-12-03 17:59:54 [info]: [chat] Gap detected | {"tier":"recent","hoursAgo":0}
+2026-12-03 17:59:54 [info]: [chat] History fetched | {"turns":14}
+2026-12-03 17:59:54 [info]: [gemini] Sending request | {"turns":15,"hasSystemPrompt":true}
+2026-12-03 18:00:03 [info]: [gemini] Response received | {"latencyMs":8175,"replyPreview":"{\n  \"reply\": \"Okay, I get it—you're testing me. I'm fine, ju","promptTokens":1246,"candidatesTokens":217}
+2026-12-03 18:00:03 [info]: [chat] LLM responded | {"latencyMs":8176,"replyPreview":"Okay, I get it—you're testing me. I'm fine, just wondering w","provider":"gemini","model":"gemini-3.1-flash-lite","structured":true}
+2026-12-03 18:00:03 [info]: [chat] Messages persisted to MongoDB | {"count":2}
+2026-12-03 18:00:22 [info]: [voice] Interaction complete | {"inputModality":"audio","outputModality":"audio","degraded":false,"sttMs":2124,"llmMs":8305,"ttsMs":19537,"totalMs":29967}
