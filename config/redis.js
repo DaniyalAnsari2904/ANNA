@@ -25,14 +25,25 @@ client.on('close',        () => logger.warn('[redis] Connection closed'));
 client.on('reconnecting', (ms) => logger.warn('[redis] Reconnecting', { inMs: ms }));
 client.on('end',          () => logger.warn('[redis] Connection ended'));
 
-// ioredis connects automatically — no manual connect() needed
-// Call this in app.js to confirm readiness before starting the server
-export async function connectRedis() {
+// ioredis connects automatically — no manual connect() needed.
+// Waits for 'ready' up to a timeout. Transient errors are ignored on purpose:
+// ioredis retries by itself (see retryStrategy), so the first ECONNREFUSED must
+// not be treated as fatal.
+export async function connectRedis({ timeoutMs = Number(process.env.REDIS_CONNECT_TIMEOUT_MS ?? 5000) } = {}) {
   if (client.status === 'ready') return;
 
   await new Promise((resolve, reject) => {
-    client.once('ready', resolve);
-    client.once('error', reject);
+    const cleanup = () => {
+      clearTimeout(timer);
+      client.off('ready', onReady);
+    };
+    const onReady = () => { cleanup(); resolve(); };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Redis not ready after ${timeoutMs}ms (REDIS_URL ${process.env.REDIS_URL ? 'is set' : 'is NOT set'})`));
+    }, timeoutMs);
+
+    client.once('ready', onReady);
   });
 }
 

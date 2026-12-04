@@ -247,3 +247,8 @@
 2026-12-03 18:00:03 [info]: [chat] LLM responded | {"latencyMs":8176,"replyPreview":"Okay, I get it—you're testing me. I'm fine, just wondering w","provider":"gemini","model":"gemini-3.1-flash-lite","structured":true}
 2026-12-03 18:00:03 [info]: [chat] Messages persisted to MongoDB | {"count":2}
 2026-12-03 18:00:22 [info]: [voice] Interaction complete | {"inputModality":"audio","outputModality":"audio","degraded":false,"sttMs":2124,"llmMs":8305,"ttsMs":19537,"totalMs":29967}
+2026-12-03 18:38:22 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 18:38:22 [info]: [chat] LLM provider loaded | {"provider":"gemini"}
+2026-12-03 18:38:22 [info]: [redis] Connected
+2026-12-03 18:38:22 [info]: [redis] Ready
+2026-12-03 18:38:23 [info]: [ws] WebSocket server attached

@@ -27,7 +27,12 @@ app.use('/api/anna', chatRouter);
 const PORT = process.env.PORT || 3900;
 
 await connectMongo();
-await connectRedis();
+try {
+  await connectRedis();
+} catch (err) {
+  if (process.env.REDIS_REQUIRED === 'true') throw err;
+  console.warn(`[redis] Unavailable (${err.message}) — starting without it. Only the OpenRouter provider needs Redis.`);
+}
 
 // Shared server — Express and WebSocket on the same port
 const httpServer = http.createServer(app);
