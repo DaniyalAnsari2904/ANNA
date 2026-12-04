@@ -8,16 +8,17 @@ const MAX_AUDIO_BYTES = Number(process.env.MAX_AUDIO_BYTES ?? 5 * 1024 * 1024);
 const fail = (message, status, code) => Object.assign(new Error(message), { status, code });
 
 /**
- * input:   { type: 'text', text } | { type: 'audio', mimeType, data /* base64 *\/ }
- * runChat: async ({ ...context, message, inputModality }) -> { reply, interactionId? }
- * Output modality mirrors input modality.
+ * input:   { type: 'text', text } | { type: 'audio', mimeType, data /* base64 *\/, transcript? }
+ * runChat: async ({ sessionId, userId, message, inputModality, stt, clientTranscript }) -> { reply, assistantMessageId, ... }
+ * Output modality mirrors input modality (audio in -> audio out, text in -> text out).
  */
-export const processInteraction = async ({ input, context, runChat }) => {
+export const processInteraction = async ({ input, context = {}, runChat }) => {
   const t0 = Date.now();
-  const inputModality = input.type;
+  const inputModality = input?.type;
   const timings = {};
   let userText;
   let stt = null;
+  let clientTranscript;
 
   if (inputModality === 'audio') {
     const audio = Buffer.from(input.data ?? '', 'base64');
@@ -27,9 +28,16 @@ export const processInteraction = async ({ input, context, runChat }) => {
     const t = Date.now();
     stt = await (await getSttProvider()).transcribe(audio, { mimeType: input.mimeType });
     timings.sttMs = Date.now() - t;
-    stt.audioBytes = audio.length;
+    stt = { ...stt, audioBytes: audio.length, latencyMs: timings.sttMs };
+
     userText = stt.text;
     if (!userText) throw fail('No speech detected', 422, 'NO_SPEECH');
+
+    // Optional reference transcript sent by the client (e.g. what the user meant to say,
+    // or the browser's own recognition). Stored next to the STT result, never used as input.
+    if (typeof input.transcript === 'string' && input.transcript.trim()) {
+      clientTranscript = input.transcript.trim().slice(0, 2000);
+    }
   } else if (inputModality === 'text') {
     userText = String(input.text ?? '').trim();
     if (!userText) throw fail('Empty message', 400, 'EMPTY_TEXT');
@@ -38,7 +46,7 @@ export const processInteraction = async ({ input, context, runChat }) => {
   }
 
   const tChat = Date.now();
-  const chatResult = await runChat({ ...context, message: userText, inputModality });
+  const chatResult = await runChat({ ...context, message: userText, inputModality, stt, clientTranscript });
   timings.llmMs = Date.now() - tChat;
   const replyText = chatResult.reply;
 
@@ -54,7 +62,13 @@ export const processInteraction = async ({ input, context, runChat }) => {
       try {
         replyAudio = await (await getTtsProvider()).synthesize(spoken);
         timings.ttsMs = Date.now() - t;
-        tts = { provider: replyAudio.provider, voice: replyAudio.voice, chars: replyAudio.chars, spokenText: spoken };
+        tts = {
+          provider:   replyAudio.provider,
+          voice:      replyAudio.voice,
+          chars:      replyAudio.chars,
+          spokenText: spoken,
+          latencyMs:  timings.ttsMs,
+        };
       } catch (err) {
         // Never lose the answer because TTS failed: degrade to text
         logger.error('[voice] TTS failed, degrading to text', { message: err.message });

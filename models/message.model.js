@@ -69,6 +69,41 @@ const messageSchema = new mongoose.Schema(
       outputTokens:  { type: Number },
     },
 
+    // ── Modality & Voice ──────────────────────────────────────
+    // input/output mirror each other today (audio in -> audio out), but are
+    // stored separately so a degraded turn (TTS failed -> text) stays visible.
+    modality: {
+      input:  { type: String, enum: ['text', 'audio'] },
+      output: { type: String, enum: ['text', 'audio'] },
+    },
+    voice: {
+      // `content` on a user turn is the raw STT transcript — never overwrite it.
+      // Confidence lets Phase 3 filter noisy transcripts out of the training set.
+      stt: {
+        provider:   { type: String },
+        model:      { type: String },
+        confidence: { type: Number },
+        language:   { type: String },
+        audioBytes: { type: Number },
+        latencyMs:  { type: Number },
+      },
+      tts: {
+        provider:   { type: String },
+        voice:      { type: String },
+        chars:      { type: Number },
+        spokenText: { type: String }, // what was actually voiced (after markdown/emoji stripping)
+        latencyMs:  { type: Number },
+      },
+      clientTranscript: { type: String }, // reference text from the client; `content` stays the STT transcript
+      degraded: { type: Boolean },
+      timings: {
+        sttMs:   { type: Number },
+        llmMs:   { type: Number },
+        ttsMs:   { type: Number },
+        totalMs: { type: Number },
+      },
+    },
+
     // ── Training Labels ───────────────────────────────────────
     // Populate these via a review/feedback pipeline — gold data for fine-tuning
     training: {
@@ -85,6 +120,7 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({ userId: 1, createdAt: -1 });           // history fetch
 messageSchema.index({ 'context.gapTier': 1 });               // re-engagement analysis
 messageSchema.index({ 'style.register': 1 });                // training set filtering by register
+messageSchema.index({ 'modality.input': 1 });                // voice vs text analysis
 messageSchema.index({ 'emotion.top': 1 });                   // emotion-based training splits
 messageSchema.index({ 'training.include': 1, 'training.quality': -1 }); // export best training data
 

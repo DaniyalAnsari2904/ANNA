@@ -59,6 +59,7 @@ const failWith = (message, status) => Object.assign(new Error(message), { status
  * @param {string} p.message          user text (for voice: the raw STT transcript)
  * @param {'text'|'audio'} [p.inputModality]
  * @param {object|null} [p.stt]       STT result { provider, model, confidence, language, audioBytes, latencyMs }
+ * @param {string} [p.clientTranscript] optional reference transcript supplied by the client
  * @returns {{ reply, persisted, userMessageId, assistantMessageId }}
  */
 export const runChat = async ({
@@ -67,6 +68,7 @@ export const runChat = async ({
   sessionId = null,
   userId = null,
   stt = null,
+  clientTranscript,
 }) => {
   const userInput = String(message ?? '').trim();
   if (!userInput) throw failWith('text is required', 400);
@@ -172,17 +174,24 @@ export const runChat = async ({
       emotion: llmEmotion ?? {},
       mood:    mood ?? {},
       modality: { input: inputModality },
-      ...(stt
+      ...(stt || clientTranscript
         ? {
             voice: {
-              stt: {
-                provider:   stt.provider,
-                model:      stt.model,
-                confidence: stt.confidence ?? undefined,
-                language:   stt.language ?? undefined,
-                audioBytes: stt.audioBytes,
-                latencyMs:  stt.latencyMs,
-              },
+              ...(stt
+                ? {
+                    stt: {
+                      provider:   stt.provider,
+                      model:      stt.model,
+                      confidence: stt.confidence ?? undefined,
+                      language:   stt.language ?? undefined,
+                      audioBytes: stt.audioBytes,
+                      latencyMs:  stt.latencyMs,
+                    },
+                  }
+                : {}),
+              // `content` stays the raw STT transcript; this is the client's reference text.
+              // Differences between the two give you STT error data for Phase 3.
+              ...(clientTranscript ? { clientTranscript } : {}),
             },
           }
         : {}),
