@@ -2,6 +2,7 @@ import logger from '../utils/logger.js';
 import { toSpokenText } from '../utils/speechText.js';
 import { getSttProvider } from '../providers/stt/index.js';
 import { getTtsProvider } from '../providers/tts/index.js';
+import { resolveLanguage } from '../utils/language.js';
 
 const MAX_AUDIO_BYTES = Number(process.env.MAX_AUDIO_BYTES ?? 5 * 1024 * 1024);
 
@@ -44,9 +45,11 @@ export const processInteraction = async ({ input, context = {}, runChat }) => {
   } else {
     throw fail(`Unsupported input type: ${inputModality}`, 400, 'BAD_TYPE');
   }
+  const language = resolveLanguage(stt, userText);
 
   const tChat = Date.now();
-  const chatResult = await runChat({ ...context, message: userText, inputModality, stt, clientTranscript });
+  // const chatResult = await runChat({ ...context, message: userText, inputModality, stt, clientTranscript });
+  const chatResult = await runChat({ ...context, message: userText, inputModality, stt, clientTranscript, language });
   timings.llmMs = Date.now() - tChat;
   const replyText = chatResult.reply;
 
@@ -60,14 +63,15 @@ export const processInteraction = async ({ input, context = {}, runChat }) => {
     if (spoken) {
       const t = Date.now();
       try {
-        replyAudio = await (await getTtsProvider()).synthesize(spoken);
+        replyAudio = await (await getTtsProvider()).synthesize(spoken, { languageCode: language ?? undefined });
         timings.ttsMs = Date.now() - t;
-        tts = {
-          provider:   replyAudio.provider,
-          voice:      replyAudio.voice,
-          chars:      replyAudio.chars,
-          spokenText: spoken,
-          latencyMs:  timings.ttsMs,
+        tts = { 
+          provider: replyAudio.provider, 
+          voice: replyAudio.voice, 
+          chars: replyAudio.chars,
+          languageCode: replyAudio.languageCode, 
+          spokenText: spoken, 
+          latencyMs: timings.ttsMs 
         };
       } catch (err) {
         // Never lose the answer because TTS failed: degrade to text

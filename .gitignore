@@ -1,5 +1,6 @@
 /.env
 /node_modules
-/package-lock.json
 /logs
-/config/.project-57575195-5ddd-4a10-a53-8c9ad686112b.json"config/project-*.json" 
+/config/project-*.json
+/config/*.key.json
+/package-lock.json

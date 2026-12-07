@@ -9,6 +9,7 @@ import { deriveMood }                         from '../utils/deriveMood.js';
 import { parseReply }                         from '../utils/parseReply.js';
 import { detectMemoryIntent }                 from '../utils/detectMemoryIntent.js';
 import logger                                 from '../utils/logger.js';
+import { languageInstruction, turnLanguageNote } from '../utils/language.js';
 
 dotenv.config();
 
@@ -60,6 +61,8 @@ const failWith = (message, status) => Object.assign(new Error(message), { status
  * @param {'text'|'audio'} [p.inputModality]
  * @param {object|null} [p.stt]       STT result { provider, model, confidence, language, audioBytes, latencyMs }
  * @param {string} [p.clientTranscript] optional reference transcript supplied by the client
+ * @param {string|null} [p.language]  BCP-47 code of the user's spoken/typed language (e.g. 'hi-IN'),
+ *                                    resolved in voicePipeline; drives the reply-language instruction
  * @returns {{ reply, persisted, userMessageId, assistantMessageId }}
  */
 export const runChat = async ({
@@ -69,11 +72,12 @@ export const runChat = async ({
   userId = null,
   stt = null,
   clientTranscript,
+  language = null,
 }) => {
   const userInput = String(message ?? '').trim();
   if (!userInput) throw failWith('text is required', 400);
 
-  logger.info('[chat] Incoming message', { preview: userInput.slice(0, 60), inputModality });
+  logger.info('[chat] Incoming message', { preview: userInput.slice(0, 60), inputModality, language });
 
   const gap = await detectGap();
   const reEngagement = buildReEngagementContext(gap);
@@ -101,7 +105,14 @@ export const runChat = async ({
     };
   }
 
-  const effectivePrompt = [SYSTEM_PROMPT, reEngagement?.content ?? '', RESPONSE_FORMAT]
+  // Language instruction goes last so it overrides the persona's default Hinglish style.
+  // Returns '' for English / unknown, so those turns are unchanged.
+  const effectivePrompt = [
+    SYSTEM_PROMPT,
+    reEngagement?.content ?? '',
+    RESPONSE_FORMAT,
+    languageInstruction(language),
+  ]
     .filter(Boolean)
     .join('\n\n');
 
@@ -126,7 +137,7 @@ export const runChat = async ({
     { role: 'system', content: effectivePrompt },
     ...history,
     ...(memoryBlock ? [memoryBlock, memoryAck] : []),
-    { role: 'user', content: userInput },
+    { role: 'user', content: userInput + turnLanguageNote(language) },
   ];
 
   // ── LLM call ──

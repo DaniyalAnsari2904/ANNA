@@ -41,5 +41,5 @@ createSocketServer(httpServer);
 httpServer.listen(PORT, () => {
   console.log(`[HTTP] REST  → http://localhost:${PORT}/api/anna`);
   console.log(`[WS]  Socket → ws://localhost:${PORT}`);
-  warmUpProviders(); // pays the Google cold-start cost now, not on the first voice message
+  warmUpProviders(); // initializes configured providers before the first voice message
 });
