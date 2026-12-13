@@ -1,0 +1,6 @@
+{$DOMAIN} {
+    encode zstd gzip
+    reverse_proxy app:3900 {
+        flush_interval -1
+    }
+}

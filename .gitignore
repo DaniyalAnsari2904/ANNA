@@ -4,3 +4,4 @@
 /config/project-*.json
 /config/*.key.json
 /package-lock.json
+.env

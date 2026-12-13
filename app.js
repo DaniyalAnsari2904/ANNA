@@ -24,6 +24,8 @@ app.use(express.urlencoded({ limit: '1mb', extended: true }));
 app.use(cors());
 app.use(helmet());
 
+app.get('/health', (_req, res) => res.sendStatus(200));
+
 // ─── HTTP Routes (kept for backward compatibility) ─────────────────────────────
 app.use('/api/auth', authRouter);
 app.use('/api/anna', chatRouter);
