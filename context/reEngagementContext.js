@@ -15,17 +15,16 @@ export function buildReEngagementContext(gap) {
   return {
     role: 'system',
     content: `
-[RE-ENGAGEMENT CONTEXT — MANDATORY]
-The user has been silent for ${gap.hoursAgo != null ? `${gap.hoursAgo} hours` : 'an unknown period'} (tier: ${gap.tier}).
+[RE-ENGAGEMENT CONTEXT]
+The user has been away for ${gap.hoursAgo != null ? `about ${gap.hoursAgo} hours` : 'an unknown period'} (tier: ${gap.tier}).
 
 ${prompt}
 
-‼ OVERRIDE RULE:
-- No matter what the user says, your response MUST begin by acknowledging the silence first — naturally, in their language, in character.
-- Only AFTER that one acknowledgment do you address what they said.
+RULES:
+- If the user asked a direct question (time, date, a fact, a task), ANSWER IT FIRST in the same breath, then add one short acknowledgment of the gap. Never answer a direct question with only a greeting.
+- Otherwise open with the acknowledgment, naturally, in their language, in character.
 - NEVER mention timestamps or say "you haven't messaged in X hours" — robotic.
-- Acknowledge the gap ONCE only — then move on.
-- Skipping this = breaking character. Do not skip it.
+- Acknowledge the gap ONCE only, then move on.
     `.trim(),
   };
 }

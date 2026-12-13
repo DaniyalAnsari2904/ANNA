@@ -10,23 +10,30 @@ import { connectMongo } from './config/mongo.js';
 import { createSocketServer } from './socket/socket.js';
 import { connectRedis } from './config/redis.js';
 import { warmUpProviders } from './services/warmup.js';
+import authRouter from './routes/auth.route.js';
+import { connectMssql } from './config/mssql.js';
+import { errorHandler } from './middleware/errorHandler.js';
 
 
 const app = express();
 
 // ─── Middlewares ───────────────────────────────────────────────────────────────
-app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ limit: '100mb', extended: true }));
+app.set('trust proxy', 1); // behind Caddy/nginx: correct client IP for rate limiting
+app.use(express.json({ limit: '1mb' })); // audio travels over WebSocket, not HTTP JSON
+app.use(express.urlencoded({ limit: '1mb', extended: true }));
 app.use(cors());
 app.use(helmet());
 
 // ─── HTTP Routes (kept for backward compatibility) ─────────────────────────────
+app.use('/api/auth', authRouter);
 app.use('/api/anna', chatRouter);
+app.use(errorHandler); // must stay after all routes
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3900;
 
 await connectMongo();
+await connectMssql(); // fail fast if the DB is unreachable
 try {
   await connectRedis();
 } catch (err) {

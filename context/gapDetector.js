@@ -9,36 +9,31 @@ const GAP_TIERS = [
   { minHours: 720, maxHours: null, tier: 'long', label: 'a very long time ago' },
 ];
 
-export async function detectGap(userId) {
-  const last = await Message.findOne(
-    { userId, role: 'user' },
-    { createdAt: 1 },
-    { sort: { createdAt: -1 }, skip: 1 }
-  );
+/**
+ * Gap since the user's previous message.
+ *
+ * `before` is the moment THIS turn started. The current user message is saved only
+ * after the LLM replies, so it is not in the DB yet and the newest stored user message
+ * IS the previous one. (The old code used `skip: 1`, which skipped it and measured
+ * against the message before that — hence "few_hours" 72 seconds after the last turn.)
+ */
+export async function detectGap({ userId = null, before = new Date() } = {}) {
+  const filter = { role: 'user', createdAt: { $lt: before } };
+  if (userId) filter.userId = userId;
 
-  if (!last) {
-    return {
-      tier: 'first_time',
-      label: 'never before',
-      hoursAgo: null,
-      lastSeen: null,
-    };
-  }
+  const last = await Message.findOne(filter, { createdAt: 1 }).sort({ createdAt: -1 }).lean();
 
-  const hoursAgo =
-    (Date.now() - new Date(last.createdAt).getTime()) /
-    (1000 * 60 * 60);
+  if (!last) return { tier: 'first_time', label: 'never before', hoursAgo: null, minutesAgo: null, lastSeen: null };
 
-  const tier = GAP_TIERS.find(
-    (t) =>
-      hoursAgo >= t.minHours &&
-      (t.maxHours === null || hoursAgo < t.maxHours)
-  );
+  const ms = before.getTime() - new Date(last.createdAt).getTime();
+  const hoursAgo = ms / 3_600_000;
+  const tier = GAP_TIERS.find((t) => hoursAgo >= t.minHours && (t.maxHours === null || hoursAgo < t.maxHours));
 
   return {
     tier: tier?.tier ?? 'recent',
     label: tier?.label ?? 'recently',
     hoursAgo: Math.round(hoursAgo),
+    minutesAgo: Math.round(ms / 60_000),
     lastSeen: last.createdAt,
   };
 }

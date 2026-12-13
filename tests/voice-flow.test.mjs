@@ -1,4 +1,4 @@
-// Run: node --experimental-test-module-mocks --test tests/
+// Run: node --experimental-test-module-mocks --test tests/*.test.mjs
 // Verifies the WebSocket protocol + modality mirroring with mocked LLM/STT/TTS/DB.
 import { test, mock, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,12 @@ mock.module('../services/chat.service.js', {
       inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise((r) => setTimeout(r, 20));
       inFlight -= 1;
-      return { reply: 'Main theek hoon 😊 tum batao?', persisted: true, assistantMessageId: 'a1', userMessageId: 'u1' };
+      return { reply: 'Main theek hoon 😊 tum batao?', persisted: Promise.resolve(), assistantMessageId: 'a1', userMessageId: 'u1' };
+    },
+    runChatStream: async (args) => {
+      calls.runChat.push(args);
+      for (const d of ['Main theek hoon 😊 ', 'tum batao kya chal raha hai? ', 'Sab badhiya na?']) { await new Promise((r) => setTimeout(r, 5)); args.onDelta(d); }
+      return { reply: 'Main theek hoon 😊 tum batao kya chal raha hai? Sab badhiya na?', persisted: Promise.resolve(), assistantMessageId: 'a1', userMessageId: 'u1', streamed: true, llmFirstTokenMs: 5 };
     },
   },
 });
@@ -108,6 +113,26 @@ test('audio in -> audio out, transcript logged with STT data', async () => {
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls.outcome[0].outputModality, 'audio');
   assert.equal(calls.outcome[0].assistantMessageId, 'a1');
+  ws.close();
+});
+
+test('audio in with stream:true -> ordered audio_chunk frames, then audio_end', async () => {
+  reset();
+  const ws = await connect();
+  ws.send(JSON.stringify({ type: 'audio', mimeType: 'audio/webm', data: Buffer.from('abc').toString('base64'), id: 's1', stream: true }));
+  const chunks = [];
+  let m;
+  do { m = await ws.next(); if (m.type === 'audio_chunk') chunks.push(m); } while (m.type === 'audio_chunk');
+  assert.equal(m.type, 'audio_end');
+  assert.equal(m.id, 's1');
+  assert.equal(m.transcript, 'kesi ho');
+  assert.ok(chunks.length >= 2);
+  assert.deepEqual(chunks.map((c) => c.seq), chunks.map((_, i) => i));
+  assert.ok(chunks.every((c) => c.mimeType === 'audio/mpeg' && c.data));
+  assert.ok(!chunks.some((c) => /😊/u.test(Buffer.from(c.data, 'base64').toString())));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(calls.outcome[0].outputModality, 'audio');
+  assert.equal(typeof calls.outcome[0].timings.ttfaMs, 'number');
   ws.close();
 });
 

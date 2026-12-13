@@ -27,6 +27,7 @@ const messageSchema = new mongoose.Schema(
     // ── Emotion (Hume AI) ────────────────────────────────────
     // Store full Hume output + derived summary for fast querying
     emotion: {
+      source:    { type: String, enum: ['hume', 'llm-guess', 'llm-classifier'] }, // who produced the label — filter 'llm-guess' out of training
       raw:       { type: Object },   // full Hume response blob
       top:       { type: String },   // e.g. 'joy', 'sadness', 'anger'
       scores: {
@@ -65,6 +66,8 @@ const messageSchema = new mongoose.Schema(
       provider:   { type: String }, // 'openrouter', 'groq', 'claude'
       model:      { type: String }, // exact model slug
       latencyMs:  { type: Number },
+      firstTokenMs: { type: Number }, // streaming: time to first LLM token
+      clock: { iso: { type: String }, tz: { type: String } }, // server time the LLM was given — audit time/date answers
       promptTokens:  { type: Number },
       outputTokens:  { type: Number },
     },
@@ -91,6 +94,9 @@ const messageSchema = new mongoose.Schema(
         provider:   { type: String },
         voice:      { type: String },
         chars:      { type: Number },
+        languageCode: { type: String },
+        chunks:       { type: Number },
+        failedChunks: { type: Number },
         spokenText: { type: String }, // what was actually voiced (after markdown/emoji stripping)
         latencyMs:  { type: Number },
       },
@@ -99,6 +105,8 @@ const messageSchema = new mongoose.Schema(
       timings: {
         sttMs:   { type: Number },
         llmMs:   { type: Number },
+        llmFirstTokenMs: { type: Number },
+        ttfaMs:  { type: Number }, // time to first audio — the number the user actually feels
         ttsMs:   { type: Number },
         totalMs: { type: Number },
       },
@@ -117,7 +125,9 @@ const messageSchema = new mongoose.Schema(
 );
 
 // ── Indexes ───────────────────────────────────────────────────
-messageSchema.index({ userId: 1, createdAt: -1 });           // history fetch
+messageSchema.index({ userId: 1, createdAt: -1 });           // history fetch (user known)
+messageSchema.index({ createdAt: -1 });                      // history/gap fetch when userId is null — was a collection scan
+messageSchema.index({ sessionId: 1, createdAt: -1 });        // session replay / turn counter fallback
 messageSchema.index({ 'context.gapTier': 1 });               // re-engagement analysis
 messageSchema.index({ 'style.register': 1 });                // training set filtering by register
 messageSchema.index({ 'modality.input': 1 });                // voice vs text analysis
