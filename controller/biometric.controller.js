@@ -9,22 +9,22 @@ const send = (res, err) => {
 
 const handle = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { send(res, e); } };
 
-export const status = handle(async (req, res) => res.json(await svc.getStatus(req.user.id)));
+export const status = handle(async (req, res) => res.json(await svc.getStatus(req.auth.sub)));
 
 export const grantConsent = handle(async (req, res) => {
-  await svc.grantConsent(req.user.id, req.body?.version);
+  await svc.grantConsent(req.auth.sub, req.body?.version);
   res.status(201).json({ version: req.body.version });
 });
 
 export const enrollFace = handle(async (req, res) => {
-  res.status(201).json(await svc.enroll(req.user.id, 'face', req.files ?? []));
+  res.status(201).json(await svc.enroll(req.auth.sub, 'face', req.files ?? []));
 });
 
 export const enrollVoice = handle(async (req, res) => {
-  res.status(201).json(await svc.enroll(req.user.id, 'voice', req.files ?? []));
+  res.status(201).json(await svc.enroll(req.auth.sub, 'voice', req.files ?? []));
 });
 
 export const remove = handle(async (req, res) => {
-  await svc.deleteAll(req.user.id);
+  await svc.deleteAll(req.auth.sub);
   res.status(204).end();
 });

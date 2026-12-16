@@ -28,6 +28,7 @@ import { isUuid, normId } from '../utils/ids.js';
  *   { type: 'ready',  sessionId }                       sessionId is null until the first message
  *   { type: 'session.created', sessionId }              sent before the reply, first message of a chat
  *   { type: 'session.updated', sessionId, title }       title set / upgraded / renamed (all your devices)
+ *   { type: 'session.activity', sessionId, channel: 'device' }  refresh the transcript
  *   { type: 'session.deleted', sessionId }              chat deleted on another device
  *   { type: 'session.cleared' }                         ack of session.new
  *   { type: 'pong' }
@@ -144,6 +145,9 @@ const finishTurn = async (ws, sess, r) => {
     emit: (evt) => sendToUser(ws.userId, evt),
   });
   ws.resume = false;
+  if (ws.channel === 'device') {
+    sendToUser(ws.userId, { type: 'session.activity', sessionId: sess.sessionId, channel: 'device' });
+  }
 };
 
 /** Blocking path: one reply for the whole turn. */
@@ -234,6 +238,10 @@ export const createSocketServer = (httpServer) => {
     } else {
       try {
         const a = verifyAccess(token);
+        if (a.deviceId) {
+          ws.channel = 'device';
+          ws.deviceId = a.deviceId;
+        }
         ws.userId      = a.sub;
         ws.householdId = a.hid;
         ws.role        = a.role;

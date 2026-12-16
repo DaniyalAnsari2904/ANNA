@@ -1,6 +1,5 @@
-import sql from 'mssql';
-import { getPool } from '../config/mssql.js';           // ADAPT: your existing MSSQL pool getter
-import logger from '../utils/logger.js';                 // ADAPT: your existing logger
+import { getPool, sql } from '../config/mssql.js';
+import logger from '../utils/logger.js';
 import { getBiometricCrypto } from '../utils/biometricCrypto.js';
 import { createEmbeddingClient } from './embedding.client.js';
 
@@ -113,4 +112,29 @@ export async function deleteAll(userId) {
     throw err;
   }
   logger.info(`[biometric] deleted all biometric data user=${userId}`);
+}
+/** Only a paired device receives the current, consented templates. */
+export async function deviceEmbeddings(userId) {
+  const { recordset } = await getPool().request()
+    .input('uid', sql.NVarChar(64), userId)
+    .input('version', sql.NVarChar(16), REQUIRED_CONSENT_VERSION)
+    .query(`SELECT t.modality, t.model_name, t.model_version, t.dim, t.key_id, t.template_enc
+            FROM dbo.BiometricTemplates t
+            JOIN dbo.BiometricConsents c ON c.user_id = t.user_id AND c.version = t.consent_version
+            WHERE t.user_id = @uid AND c.version = @version`);
+  const result = { face: null, voice: null };
+  for (const row of recordset) {
+    if (!MODALITIES.includes(row.modality)) continue;
+    const bytes = getBiometricCrypto().decrypt(Buffer.from(row.template_enc), row.key_id, {
+      userId, modality: row.modality, modelName: row.model_name,
+    });
+    try {
+      if (row.dim <= 0 || bytes.length !== row.dim * 4) throw new Error('Invalid template dimension');
+      result[row.modality] = {
+        modelName: row.model_name, modelVersion: row.model_version, dim: row.dim,
+        templateBase64: bytes.toString('base64'),
+      };
+    } finally { bytes.fill(0); }
+  }
+  return result;
 }

@@ -8,8 +8,8 @@ const secret = () => {
   return s;
 };
 
-export const signAccess = (user) =>
-  jwt.sign({ hid: user.householdId, role: user.role }, secret(), {
+export const signAccess = (user, deviceId = null) =>
+  jwt.sign({ hid: user.householdId, role: user.role, ...(deviceId ? { deviceId } : {}) }, secret(), {
     subject: user.id,
     issuer: ISSUER,
     algorithm: 'HS256',
@@ -18,5 +18,5 @@ export const signAccess = (user) =>
 
 export const verifyAccess = (token) => {
   const p = jwt.verify(token, secret(), { algorithms: ['HS256'], issuer: ISSUER });
-  return { sub: p.sub, hid: p.hid, role: p.role };
+  return { sub: p.sub, hid: p.hid, role: p.role, deviceId: p.deviceId ?? null };
 };

@@ -1,3 +1,5 @@
+import { deviceEmbeddings } from '../services/biometric.service.js';
+import { AppError } from '../utils/errors.js';
 import { z } from 'zod';
 import * as auth from '../services/auth.service.js';
 
@@ -21,3 +23,20 @@ export const logout = async (req, res) => {
 };
 export const me = (req, res) =>
   res.json({ userId: req.auth.sub, householdId: req.auth.hid, role: req.auth.role });
+const pairingSchema = z.object({ qrcode: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
+
+export const pair = async (req, res) => {
+  const { qrcode } = pairingSchema.parse(req.body);
+  res.json(await auth.pairDevice(qrcode));
+};
+
+export const renewQr = async (req, res) => {
+  if (req.auth.deviceId) throw new AppError(403, 'MOBILE_REQUIRED', 'Mobile login required');
+  const { refreshToken } = refreshSchema.parse(req.body);
+  res.json(await auth.renewPairingCode(req.auth.sub, refreshToken));
+};
+
+export const embeddings = async (req, res) => {
+  if (!req.auth.deviceId) throw new AppError(403, 'DEVICE_REQUIRED', 'Paired device required');
+  res.json({ embeddings: await deviceEmbeddings(req.auth.sub) });
+};

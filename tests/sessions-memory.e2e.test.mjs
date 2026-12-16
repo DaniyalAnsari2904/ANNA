@@ -7,6 +7,8 @@ import WebSocket from 'ws';
 const PORT = 39100 + Math.floor(Math.random() * 400);
 Object.assign(process.env, {
   NODE_ENV: 'test', PORT: String(PORT), WARMUP: 'false', WS_ALLOW_ANON: 'false', REDIS_REQUIRED: 'true',
+  BIOMETRIC_KEYS: 'test:' + Buffer.alloc(32, 7).toString('base64'), BIOMETRIC_ACTIVE_KEY: 'test',
+  BIOMETRIC_CONSENT_VERSION: 'v1',
   JWT_SECRET: 'e2e-secret-e2e-secret-e2e-secret-123456',
   PROD_MONGODB_URI: process.env.TEST_MONGO_URI ?? 'mongodb://127.0.0.1:27017',
   MONGODB_DB_NAME: `anna_e2e_${Date.now()}`,
@@ -88,7 +90,7 @@ const api = async (path, { method = 'GET', token, body } = {}) => {
   });
   const text = await res.text();
   let json; try { json = JSON.parse(text); } catch { /* empty body */ }
-  return { status: res.status, json, text };
+  return { status: res.status, json, text, cache: res.headers.get('cache-control') };
 };
 
 const eventually = async (fn, { timeout = 5000, every = 30 } = {}) => {
@@ -795,4 +797,87 @@ test('every message stored by the whole run is complete for training: ids, order
     }
   }
   assert.ok(all.filter((m) => m.role === 'assistant').every((m) => Array.isArray(m.meta.memoryFactIds)));
+});
+
+const postAuth = (path, body, token) => api('/api/auth/' + path, { method: 'POST', body, token });
+const scan = qrcode => postAuth('device/pair', { qrcode });
+
+test('single-use signup QR, independent device refresh, device audio visible on mobile', async () => {
+  const credentials = { email: 'pair@example.com', password: 'pairing-test-password' };
+  const signup = await postAuth('signup', { ...credentials, fullName: 'Test User' });
+  assert.equal(signup.status, 201);
+  const { qrcode, qrcodeExpiresAt, user, accessToken, refreshToken } = signup.json;
+  assert.match(qrcode, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(Date.parse(qrcodeExpiresAt) > Date.now());
+  assert.equal(signup.cache, 'no-store');
+  assert.equal((await scan(user.id)).status, 400);
+  assert.equal((await api('/api/biometric/me/biometrics', { token: accessToken })).status, 200);
+  const scans = await Promise.all([scan(qrcode), scan(qrcode)]);
+  assert.deepEqual(scans.map(r => r.status).sort(), [200, 401]);
+  const success = scans.find(r => r.status === 200);
+  assert.equal(success.cache, 'no-store');
+  const device = success.json;
+  assert.deepEqual(device.user, user);
+  assert.deepEqual(device.embeddings, { face: null, voice: null });
+  assert.notEqual(device.accessToken, accessToken);
+  assert.notEqual(device.refreshToken, refreshToken);
+  assert.equal(device.qrcode, undefined);
+  assert.match(device.deviceId, UUID);
+  const refreshed = await postAuth('refresh', { refreshToken: device.refreshToken });
+  assert.equal(refreshed.json.deviceId, device.deviceId);
+  assert.equal(refreshed.json.qrcode, undefined);
+  assert.equal((await postAuth('refresh', { refreshToken: device.refreshToken })).status, 401);
+  const phone = track(await openWs(accessToken));
+  const speaker = track(await openWs(refreshed.json.accessToken, '&channel=app&deviceId=ignored'));
+  speaker.send(JSON.stringify({ type: 'audio', mimeType: 'audio/webm', data: 'YWJj', stream: true }));
+  const reply = (await speaker.waitFor(m => m.type === 'audio_end')).at(-1);
+  const update = (await phone.waitFor(m => m.type === 'session.activity')).at(-1);
+  assert.equal(update.sessionId, reply.sessionId);
+  assert.equal(row(reply.sessionId).device_id, device.deviceId);
+  const list = await api('/api/sessions', { token: accessToken });
+  assert.equal(list.json.items[0].channel, 'device');
+  const path = '/api/sessions/' + reply.sessionId + '/messages';
+  const history = await api(path, { token: accessToken });
+  assert.deepEqual(history.json.items.map(m => [m.role, m.content]), [['user', sttState.text], ['assistant', reply.text]]);
+  assert.equal(history.json.items[0].modality.input, 'audio');
+  assert.equal((await api(path, { token: makeUser('outsider@example.com').token })).status, 404);
+  speaker.close(); phone.close();
+  assert.equal((await postAuth('refresh', { refreshToken })).status, 200);
+});
+
+test('login QR, replacement, consented embeddings, late sync, expiration and logout', async () => {
+  const credentials = { email: 'sync@example.com', password: 'sync-test-password' };
+  await postAuth('signup', credentials);
+  const login = await postAuth('login', credentials);
+  const { qrcode, user, refreshToken, accessToken } = login.json;
+  assert.match(qrcode, /^[A-Za-z0-9_-]{43}$/);
+  const renew = () => postAuth('qrcode', { refreshToken }, accessToken);
+  const replacement = await renew();
+  assert.equal(replacement.status, 200);
+  assert.equal((await scan(qrcode)).status, 401);
+  const { getBiometricCrypto } = await import('../utils/biometricCrypto.js');
+  db.prepare("INSERT INTO BiometricConsents(user_id,version) VALUES (?, 'v1')").run(user.id);
+  const templates = {};
+  for (const modality of ['face','voice']) {
+    const bytes = Buffer.alloc(8, modality === 'face' ? 4 : 7);
+    const { blob, keyId } = getBiometricCrypto().encrypt(bytes, { userId: user.id, modality, modelName: 'model' });
+    templates[modality] = { templateBase64: bytes.toString('base64'), dim: 2, modelName: 'model', modelVersion: '1' };
+    db.prepare("INSERT INTO BiometricTemplates(user_id,modality,model_name,model_version,dim,key_id,template_enc,consent_version) VALUES (?,?,'model','1',2,?,?,?)")
+      .run(user.id, modality, keyId, blob, modality === 'face' ? 'v1' : 'old');
+  }
+  const paired = await scan(replacement.json.qrcode);
+  assert.equal(paired.status, 200);
+  assert.deepEqual(paired.json.embeddings, { face: templates.face, voice: null });
+  const sync = token => api('/api/auth/device/embeddings', { token });
+  assert.equal((await sync(accessToken)).status, 403);
+  db.prepare("UPDATE BiometricTemplates SET consent_version='v1' WHERE user_id=?").run(user.id);
+  assert.deepEqual((await sync(paired.json.accessToken)).json.embeddings, templates);
+  db.prepare('DELETE FROM BiometricConsents WHERE user_id=?').run(user.id);
+  assert.deepEqual((await sync(paired.json.accessToken)).json.embeddings, { face: null, voice: null });
+  const expiring = await renew();
+  db.prepare("UPDATE RefreshTokens SET pair_expires_at='2000-01-01' WHERE user_id=?").run(user.id);
+  assert.equal((await scan(expiring.json.qrcode)).status, 401);
+  const final = await renew();
+  await postAuth('logout', { refreshToken });
+  assert.equal((await scan(final.json.qrcode)).status, 401);
 });

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.js';     // ADAPT: your JWT middleware; must set req.user.id
+import { requireAuth } from '../middleware/auth.js';
 import { uploadField } from '../middleware/upload.js';
 import * as c from '../controller/biometric.controller.js';
 
