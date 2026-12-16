@@ -7,7 +7,7 @@ const HISTORY_WINDOW_HOURS = 24;
  * Prompt history for one turn.
  *  - sessionId given: that chat only (like Claude/ChatGPT). No time window: reopening a chat
  *    from last week continues it with its context.
- *  - no sessionId: the user's last 24h across chats (HISTORY_SCOPE=user), or everyone's in
+ *  - no sessionId: the user's last 24h across chats for explicit unscoped reads, or everyone's in
  *    single-user dev mode when userId is missing too.
  * Messages of deleted chats are never used.
  */
@@ -18,7 +18,7 @@ export async function getHistory({ userId = null, sessionId = null } = {}) {
   else filter.createdAt = { $gte: new Date(Date.now() - HISTORY_WINDOW_HOURS * 60 * 60 * 1000) };
 
   const messages = await Message.find(filter, { role: 1, content: 1, _id: 0 })
-    .sort({ createdAt: -1 })
+    .sort(sessionId ? { 'context.turnIndex': -1, createdAt: -1 } : { createdAt: -1 })
     .limit(HISTORY_LIMIT)
     .lean();
 

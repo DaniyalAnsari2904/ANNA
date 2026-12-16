@@ -17,8 +17,9 @@ const GAP_TIERS = [
  * IS the previous one. (The old code used `skip: 1`, which skipped it and measured
  * against the message before that — hence "few_hours" 72 seconds after the last turn.)
  */
-export async function detectGap({ userId = null, before = new Date() } = {}) {
+export async function detectGap({ userId = null, sessionId = null, before = new Date() } = {}) {
   const filter = { role: 'user', createdAt: { $lt: before } };
+  if (sessionId) filter.sessionId = sessionId;
   if (userId) filter.userId = userId;
 
   const last = await Message.findOne(filter, { createdAt: 1 }).sort({ createdAt: -1 }).lean();

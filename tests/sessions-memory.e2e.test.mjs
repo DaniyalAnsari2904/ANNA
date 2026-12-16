@@ -37,6 +37,12 @@ mock.module('../providers/llm/index.js', {
   namedExports: {
     llmProviderKey: () => 'fake',
     getLlm: async () => ({
+      generateStream: async (messages, opts) => {
+        llmCalls.push({ kind: 'chat', messages, opts });
+        const content = llmState.reply(messages);
+        for (let i = 0; i < content.length; i += 4) opts.onDelta(content.slice(i, i + 4));
+        return { content, model: 'fake-stream', firstTokenMs: 1 };
+      },
       generate: async (messages, opts) => {
         const kind = kindOf(messages);
         llmCalls.push({ kind, messages, opts });
@@ -142,8 +148,8 @@ const track = (ws) => { sockets.push(ws); return ws; };
 
 before(async () => {
   resetDb();
-  await Message.deleteMany({});
-  await redisClient.flushdb();
+  assert.match(mongoose.connection.name, /^anna_e2e_\d+$/);
+  // Each test account has a fresh UUID. Never flush a shared Redis database.
 });
 after(async () => {
   if (process.env.DUMP_SQL) { // optional: lets an external linter check the T-SQL the app really ran
@@ -151,6 +157,7 @@ after(async () => {
     (await import('node:fs')).writeFileSync(process.env.DUMP_SQL, JSON.stringify([...new Set(executed)], null, 1));
   }
   sockets.forEach((s) => s.terminate());
+  assert.match(mongoose.connection.name, /^anna_e2e_\d+$/);
   await mongoose.connection.dropDatabase().catch(() => {});
 });
 
@@ -386,6 +393,9 @@ test('rename: final, pushed to every device, and never overwritten by the auto-t
   assert.equal(evt.sessionId, chat2);
   assert.equal(evt.title, 'My trip planning');
   assert.equal(row(chat2).title_source, 'user');
+  const found = await api('/api/sessions?q=trip%20plan', { token: A.token });
+  assert.deepEqual(found.json.items.map(item => item.id), [chat2]);
+  assert.deepEqual((await api('/api/sessions?q=trip%20plan', { token: B.token })).json.items, []);
 
   const ws = track(await openWs(A.token, `&sessionId=${chat2}`));
   llmState.title = () => 'Should not win';
@@ -475,6 +485,12 @@ test('device channel: one chat per idle window, survives Redis loss, new chat af
   const s2 = r4.got.find((m) => m.type === 'session.created').sessionId;
   assert.notEqual(s2, s1);
   await docs(s2, 2);
+  ws2.send(JSON.stringify({ type: 'session.new' }));
+  await ws2.waitFor(m => m.type === 'session.cleared');
+  const fresh = await ask(ws2, 'start fresh');
+  assert.equal(fresh.reply.type, 'text');
+  assert.notEqual(fresh.reply.sessionId, s2);
+  assert.equal((await ask(ws2, 'continue')).reply.sessionId, fresh.reply.sessionId);
   ws1.close(); ws2.close(); wsOtherDev.close();
 });
 
@@ -520,6 +536,7 @@ test('audio in -> audio out and streamed audio both create/continue chats and lo
   const created = got.find((m) => m.type === 'session.created');
   assert.ok(created);
   const audio = got.at(-1);
+  assert.equal(audio.sessionId, created.sessionId);
   assert.equal(audio.transcript, 'kesi ho');
   assert.match(Buffer.from(audio.data, 'base64').toString(), /^MP3:/);
 
@@ -528,6 +545,7 @@ test('audio in -> audio out and streamed audio both create/continue chats and lo
   assert.ok(streamed.some((m) => m.type === 'audio_chunk'));
   assert.ok(!streamed.some((m) => m.type === 'session.created'), 'second message stays in the same chat');
 
+  for (const m of streamed.filter(m => m.type.startsWith('audio_'))) assert.equal(m.sessionId, created.sessionId);
   const d = await docs(created.sessionId, 4);
   assert.deepEqual(d.map((x) => x.context.turnIndex), [0, 1, 2, 3]);
   assert.equal(d[0].voice.stt.confidence, 0.9);
@@ -726,6 +744,41 @@ test('memory prompt block is capped, and one user never sees another user\'s mem
   assert.ok(!/Riyaa|Mumbai/.test(prompt), 'no cross-user leakage');
   process.env.MEMORY_INJECT_MAX = '40';
   ws.close();
+});
+
+test('HTTP and reconnected voice share one history, concurrent turns stay ordered', async () => {
+  const U = makeUser('mixed@example.com');
+  const post = (text, sessionId) => api('/api/anna/text-only', {
+    method: 'POST', token: U.token, body: { text, sessionId },
+  });
+  const original = llmState.reply;
+  try {
+    llmState.reply = () => 'Main kar raha hoon. Bata, tu kaise hai?';
+    const first = await post('mixed start');
+    const sid = first.json.sessionId;
+    assert.equal(first.json.reply, 'Main kar rahi hoon. Batao, tum kaise ho?');
+    const ws = track(await openWs(U.token, '&sessionId=' + sid));
+    ws.send(JSON.stringify({ type: 'audio', stream: true, mimeType: 'audio/webm', data: 'YWJj' }));
+    const got = await ws.waitFor(m => m.type === 'audio_end');
+    assert.equal(got.at(-1).sessionId, sid);
+    assert.equal(got.at(-1).text, first.json.reply);
+    const chunks = got.filter(m => m.type === 'audio_chunk');
+    assert.equal(chunks.map(m => m.text).join(' '), first.json.reply);
+    assert.ok(chunks.every(m => !/raha|\btu\b/i.test(Buffer.from(m.data, 'base64').toString())));
+    assert.ok(lastChatCall().messages.some(m => m.content === 'mixed start'));
+    assert.match(lastChatCall().messages[0].content, /refer to yourself as female/);
+    const results = await Promise.all([post('alpha', sid), post('beta', sid)]);
+    assert.ok(results.every(r => r.status === 200));
+    const history = await docs(sid, 8);
+    assert.deepEqual(history.map(m => m.context.turnIndex), [0,1,2,3,4,5,6,7]);
+    assert.equal(history[3].content, first.json.reply);
+    assert.ok(lastChatCall().messages.some(m => m.content === history[4].content));
+    const other = await post('other secret');
+    const { recallMessages } = await import('../services/memory.service.js');
+    const recalled = await recallMessages({ userId: U.id, sessionId: other.json.sessionId });
+    assert.doesNotMatch(recalled, /mixed start/);
+    ws.close();
+  } finally { llmState.reply = original; }
 });
 
 test('every message stored by the whole run is complete for training: ids, order, no stray fields', async () => {

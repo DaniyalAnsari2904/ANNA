@@ -65,7 +65,7 @@ function formatForContext(messages) {
     .join('\n');
 }
 
-export async function recallMessages({ type, dateHints, userId }) {
+export async function recallMessages({ type, dateHints, userId, sessionId = null }) {
   // Recall is strictly per user: never read another user's messages.
   if (!userId) return null;
   try {
@@ -73,10 +73,10 @@ export async function recallMessages({ type, dateHints, userId }) {
     const dateQuery = buildDateQuery(dateHints);
 
     if (dateQuery) {
-      messages = await Message.find({ userId, sessionDeleted: { $ne: true }, ...dateQuery }).sort({ createdAt: 1 }).limit(MAX_RECALL_MESSAGES).lean();
+      messages = await Message.find({ userId, ...(sessionId ? { sessionId } : {}), sessionDeleted: { $ne: true }, ...dateQuery }).sort({ createdAt: 1 }).limit(MAX_RECALL_MESSAGES).lean();
     } else {
       // latest — last N messages
-      messages = await Message.find({ userId, sessionDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(MAX_RECALL_MESSAGES).lean();
+      messages = await Message.find({ userId, ...(sessionId ? { sessionId } : {}), sessionDeleted: { $ne: true } }).sort({ createdAt: -1 }).limit(MAX_RECALL_MESSAGES).lean();
       messages.reverse();
     }
 

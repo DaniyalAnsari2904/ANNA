@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Message } from '../models/message.model.js';
 import redisClient from '../config/redis.js';
 import * as repo from '../repositories/sessionRepo.js';
 import * as titleService from './titleService.js';
@@ -6,8 +7,6 @@ import * as userMemory from './userMemory.service.js';
 import { normId } from '../utils/ids.js';
 import logger from '../utils/logger.js';
 
-const OWNER_TTL = 3600;
-const TURN_TTL = 86400;
 const CHANNELS = new Set(['app', 'web', 'device']);
 
 // Read lazily: this module can be imported before dotenv has run.
@@ -34,8 +33,6 @@ const safeRedis = async (fn, fallback = null) => {
   }
 };
 
-const ownerKey = (id) => `sess:${id}:owner`;
-const turnKey = (id) => `turn:${id}`;
 const activeKey = (userId, deviceId) => `active:${userId}:${deviceId}`;
 
 const cleanChannel = (c) => (CHANNELS.has(c) ? c : 'app');
@@ -49,7 +46,7 @@ const cleanDevice = (d) => (typeof d === 'string' && d.trim() ? d.trim().slice(0
  *  - otherwise         -> a new chat.
  * Returns { sessionId, created }.
  */
-export async function resolve({ userId, sessionId = null, channel = 'app', deviceId = null }) {
+export async function resolve({ userId, sessionId = null, channel = 'app', deviceId = null, fresh = false }) {
   channel = cleanChannel(channel);
   deviceId = cleanDevice(deviceId);
 
@@ -57,17 +54,14 @@ export async function resolve({ userId, sessionId = null, channel = 'app', devic
     const id = normId(sessionId);
     if (!id) throw new SessionError('INVALID_SESSION_ID', 400);
 
-    if ((await safeRedis((r) => r.get(ownerKey(id)))) === userId) return { sessionId: id, created: false };
-    if (await repo.get(id, userId)) {
-      await safeRedis((r) => r.set(ownerKey(id), userId, 'EX', OWNER_TTL));
-      return { sessionId: id, created: false };
-    }
+    if (await repo.get(id, userId)) return { sessionId: id, created: false };
     return createSession({ id, userId, channel, deviceId, clientChosen: true });
   }
 
-  if (channel === 'device' && deviceId) {
+  if (!fresh && channel === 'device' && deviceId) {
     const key = activeKey(userId, deviceId);
     let active = await safeRedis((r) => r.get(key));
+    if (active && !(await repo.get(active, userId))) active = null;
     if (!active) {
       active = await repo.findActiveForDevice(userId, deviceId, idleSec());
       if (active) await safeRedis((r) => r.set(key, active, 'EX', idleSec()));
@@ -88,73 +82,61 @@ async function createSession({ id, userId, channel, deviceId, clientChosen }) {
     if (clientChosen) throw new SessionError('SESSION_NOT_FOUND', 404);
     return createSession({ id: randomUUID(), userId, channel, deviceId, clientChosen: false });
   }
-  await safeRedis((r) => r.set(ownerKey(id), userId, 'EX', OWNER_TTL));
-  if (channel === 'device' && deviceId) {
-    await safeRedis((r) => r.set(activeKey(userId, deviceId), id, 'EX', idleSec()));
-  }
   return { sessionId: id, created: true };
 }
 
-// In-process fallback when Redis is down (single instance / dev). Seeded from the database.
-const localTurns = new Map();
+// Order HTTP and socket requests in this process before reading prompt history.
+// SQL reservations also prevent duplicate positions across multiple processes.
+const queues = new Map();
+export async function inSession(sessionId, task) {
+  const previous = queues.get(sessionId);
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  queues.set(sessionId, current);
+  try {
+    await previous;
+    return await task();
+  } finally {
+    release();
+    if (queues.get(sessionId) === current) queues.delete(sessionId);
+  }
+}
 
-/**
- * Atomic per-session counter, 1-based. Mongo stores context.turnIndex = (turn - 1) * 2 for the
- * user message and +1 for the reply. A failed turn leaves a gap, which is harmless: ordering is kept.
- */
-export async function nextTurn(sessionId) {
-  const viaRedis = await safeRedis(async (r) => {
-    const n = await r.incr(turnKey(sessionId));
-    if (n === 1) {
-      // Fresh key: a new chat, or Redis lost its state. Re-seed from the database.
-      const base = await repo.getTurnCount(sessionId);
-      if (base > 0) {
-        await r.set(turnKey(sessionId), base + 1, 'EX', TURN_TTL);
-        return base + 1;
-      }
-    }
-    await r.expire(turnKey(sessionId), TURN_TTL);
-    return n;
-  });
-  if (viaRedis !== null) return viaRedis;
-
-  if (!localTurns.has(sessionId)) localTurns.set(sessionId, await repo.getTurnCount(sessionId));
-  const n = localTurns.get(sessionId) + 1;
-  localTurns.set(sessionId, n);
+export async function nextTurn(sessionId, userId) {
+  const n = await repo.reserveTurn(sessionId, userId);
+  if (!n) throw new SessionError('SESSION_NOT_FOUND', 404);
   return n;
 }
 
-/**
- * Post-reply work: bookkeeping, title, memory. Fire-and-forget for callers (never throws);
- * the returned promise exists so tests can wait for it.
- */
-export function afterTurn({ sessionId, userId, channel, deviceId, turn, userText, assistantText, emit }) {
-  return new Promise((resolveDone) => {
-    setImmediate(async () => {
-      try {
-        const { titlePending } = await repo.recordTurn(sessionId, turn);
-        if (cleanChannel(channel) === 'device' && cleanDevice(deviceId)) {
-          await safeRedis((r) => r.set(activeKey(userId, cleanDevice(deviceId)), sessionId, 'EX', idleSec()));
-        }
-        const jobs = [];
-        if (titlePending) jobs.push(titleService.assign({ sessionId, userText, assistantText, emit }));
-        jobs.push(userMemory.learnFromTurn({ userId, sessionId, userText, assistantText }));
-        await Promise.all(jobs); // each job swallows its own errors
-      } catch (err) {
-        logger.error('[session] afterTurn failed', { message: err.message, sessionId, turn });
-      } finally {
-        resolveDone();
-      }
-    });
+// Commit the list entry before acknowledging the reply. LLM work stays off the critical path.
+export async function afterTurn({ sessionId, userId, channel, deviceId, turn, userText, assistantText, emit }) {
+  const { active, titlePending } = await repo.recordTurn(sessionId, turn);
+  if (!active) {
+    await Message.updateMany({ sessionId, userId }, { $set: { sessionDeleted: true } });
+    throw new SessionError('SESSION_NOT_FOUND', 404);
+  }
+  if (channel === 'device' && cleanDevice(deviceId)) {
+    await safeRedis(r => r.set(activeKey(userId, cleanDevice(deviceId)), sessionId, 'EX', idleSec()));
+  }
+  setImmediate(async () => {
+    try {
+      await Promise.all([
+        titlePending && titleService.assign({ sessionId, userText, assistantText, emit }),
+        userMemory.learnFromTurn({ userId, sessionId, userText, assistantText }),
+      ]);
+      // Deletion can race a slow extraction.
+      if (!(await repo.get(sessionId, userId))) await userMemory.forgetSession(userId, sessionId);
+    } catch (err) {
+      logger.error('[session] background update failed', { message: err.message, sessionId });
+    }
   });
 }
 
 /** Drops every cache entry of a deleted chat. */
 export async function forget({ userId, sessionId, deviceId }) {
-  localTurns.delete(sessionId);
-  await safeRedis(async (r) => {
-    const keys = [ownerKey(sessionId), turnKey(sessionId)];
-    if (deviceId) keys.push(activeKey(userId, deviceId));
-    await r.del(...keys);
-  });
+  if (!deviceId) return;
+  const key = activeKey(userId, deviceId);
+  await safeRedis(r => r.eval(
+    "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end return 0",
+    1, key, sessionId));
 }

@@ -22,6 +22,11 @@ export const sendToUser = (userId, payload) => {
   const data = JSON.stringify(payload);
   let n = 0;
   for (const ws of set) {
+    if (payload.type === 'session.deleted' && ws.sessionId === payload.sessionId) {
+      ws.sessionId = null;
+      ws.resume = false;
+      ws.fresh = true;
+    }
     if (ws.readyState === OPEN) { ws.send(data); n += 1; }
   }
   return n;

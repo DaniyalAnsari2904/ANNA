@@ -1,3 +1,4 @@
+import { annaVoice } from '../utils/annaVoice.js';
 import mongoose from 'mongoose';
 import fs from 'fs/promises';
 import dotenv from 'dotenv';
@@ -39,9 +40,6 @@ logger.info('[chat] LLM provider loaded', { provider: LLM_PROVIDER_KEY, streamin
 const STRUCTURED = process.env.LLM_STRUCTURED_OUTPUT === 'true';
 const PLAIN_MAX_TOKENS = Number(process.env.LLM_PLAIN_MAX_TOKENS ?? 400);
 
-// CHANGED: 'session' = prompt history isolated per chat (Claude/ChatGPT behaviour);
-// 'user' = one continuous thread across all chats (old behaviour).
-const HISTORY_SCOPE = process.env.HISTORY_SCOPE ?? 'session';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const REGISTERS = ['formal', 'casual', 'banter', 'emotional', 'task', 'romantic', 'advisory'];
@@ -68,21 +66,13 @@ const styleFields = (content, llmStyle = null) => {
   };
 };
 
-// Serialise writes per scope so the next turn's history/gap queries always see the previous turn.
-const pendingWrites = new Map();
-const scopeKey = ({ sessionId, userId }) => sessionId ?? userId ?? 'global';
-
-const persist = (scope, docs) => {
-  const p = saveMessages(docs)
+const persist = (docs) => saveMessages(docs)
     .then(() => logger.info('[chat] Messages persisted to MongoDB', { count: docs.length }))
     .catch(async (err) => {
       logger.error('[chat] PERSIST FAILED — turn written to dead-letter file', { message: err.message });
       await fs.appendFile('logs/failed-persist.jsonl', JSON.stringify({ at: new Date().toISOString(), docs }) + '\n').catch(() => {});
-    })
-    .finally(() => { if (pendingWrites.get(scope) === p) pendingWrites.delete(scope); });
-  pendingWrites.set(scope, p);
-  return p;
-};
+      throw failWith('Could not save this turn', 503);
+    });
 
 /** Hume labels the user turn after the reply is out. Never on the critical path. */
 const labelEmotionAsync = (userMessageId, text) =>
@@ -102,8 +92,6 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
   if (!sessionId) throw failWith('sessionId is required', 400); // CHANGED: resolve via sessionService first
   logger.info('[chat] Incoming message', { preview: userInput.slice(0, 60), inputModality, language, sessionId });
 
-  const scope = scopeKey({ sessionId, userId });
-  await pendingWrites.get(scope); // previous turn must be stored before we read history/gap
 
   const turnStart = new Date();
   const clock = buildTimeContext({ now: turnStart });
@@ -111,23 +99,20 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
   // Independent reads run together instead of one after another.
   const memoryIntent = detectMemoryIntent(userInput);
   const [gap, history, turnIdx, memoryContext, userMemory] = await Promise.all([
-    detectGap({ userId, before: turnStart }), // stays user-scoped: gap/re-engagement is across chats
+    detectGap({ userId, sessionId, before: turnStart }),
     // CHANGED: conversation.service.getHistory must filter by sessionId when it is truthy
-    getHistory({ userId, sessionId: HISTORY_SCOPE === 'session' ? sessionId : null }),
-    // CHANGED: handler-supplied index (Redis counter) wins; legacy counter only as fallback
+    getHistory({ userId, sessionId }),
+    // CHANGED: handler-supplied index (SQL reservation) wins; legacy counter only as fallback
     Number.isInteger(turnIndex)
       ? Promise.resolve({ user: turnIndex, assistant: turnIndex + 1 })
       : nextTurnIndexes({ sessionId, userId }),
-    memoryIntent.isMemoryQuery ? recallMessages({ ...memoryIntent, userId }) : Promise.resolve(null),
+    memoryIntent.isMemoryQuery ? recallMessages({ ...memoryIntent, userId, sessionId }) : Promise.resolve(null),
     // What ANNA knows about this user (profile + things they told her). Cached in Redis; never throws.
     getPromptBlock({ userId }),
   ]);
   logger.info('[chat] Context loaded', { gapTier: gap.tier, minutesAgo: gap.minutesAgo, turns: history.length, turnIndex: turnIdx.user });
 
-  if (memoryIntent.isMemoryQuery && !memoryContext) {
-    logger.info('[chat] Memory query — no results found');
-    return { shortCircuit: { reply: 'Us date ki koi baat nahi mili mere paas. Shayad us din hum mile nahi the? 🤔', persisted: false, userMessageId: null, assistantMessageId: null } };
-  }
+  const missingRecall = memoryIntent.isMemoryQuery && !memoryContext;
 
   const reEngagement = buildReEngagementContext(gap);
 
@@ -136,6 +121,7 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
   const turnContext = [
     '[CONTEXT — not spoken by the user]',
     renderTimeBlock(clock),
+    missingRecall ? 'No matching messages in this chat. Say that briefly. Never invent past messages.' : '',
     reEngagement?.content ?? '',
     userMemory?.text ?? '',
     languageInstruction(language).trim(),
@@ -160,21 +146,22 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
   ];
 
   return {
-    userInput, scope, gap, reEngagement, clock, turnIdx, messages,
+    userInput, gap, reEngagement, clock, turnIdx, messages, memoryContext,
     memoryFactIds: userMemory?.factIds ?? [],
     timeQuestion: isTimeQuestion(userInput),
   };
 };
 
 // ─── Turn finalisation (parse, label, persist) ────────────────────────────────
-const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModality, sessionId, userId, stt, clientTranscript }) => {
-  const { content: reply, meta: llmStyle, emotion: llmEmotion } = STRUCTURED ? parseReply(raw) : { content: unwrapReply(raw), meta: null, emotion: null };
+const finalizeTurn = async ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModality, sessionId, userId, stt, clientTranscript }) => {
+  const { content: parsed, meta: llmStyle, emotion: llmEmotion } = STRUCTURED ? parseReply(raw) : { content: unwrapReply(raw), meta: null, emotion: null };
+  const reply = prep.memoryContext ? parsed : annaVoice(parsed);
   if (!reply) {
     logger.error('[chat] Empty reply after parse — aborting save');
     throw failWith('Empty reply from model', 502);
   }
 
-  const { userInput, scope, gap, reEngagement, clock, turnIdx, timeQuestion, memoryFactIds } = prep;
+  const { userInput, gap, reEngagement, clock, turnIdx, timeQuestion, memoryFactIds } = prep;
   const userMessageId = new mongoose.Types.ObjectId();
   const assistantMessageId = new mongoose.Types.ObjectId();
 
@@ -217,11 +204,10 @@ const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModa
     },
   ];
 
-  // Not awaited: the reply must not wait for the DB. Callers that need the rows (voice
-  // outcome update) await `persisted`; the next turn waits on pendingWrites automatically.
-  const persisted = persist(scope, docs);
+  const persisted = persist(docs);
+  await persisted;
   // Label only after the insert: updating a row that is not written yet would match nothing.
-  if (!STRUCTURED) persisted.then(() => labelEmotionAsync(userMessageId, userInput));
+  if (!STRUCTURED) void labelEmotionAsync(userMessageId, userInput);
 
   return { reply, persisted, userMessageId: String(userMessageId), assistantMessageId: String(assistantMessageId) };
 };
@@ -232,7 +218,6 @@ const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModa
  */
 export const runChat = async ({ message, inputModality = 'text', sessionId = null, userId = null, turnIndex, stt = null, clientTranscript, language = null }) => {
   const prep = await prepareTurn({ message, inputModality, sessionId, userId, language, turnIndex });
-  if (prep.shortCircuit) return prep.shortCircuit;
 
   const t0 = Date.now();
   const { content: raw, model: usedModel } = await generate(prep.messages, STRUCTURED ? {} : { maxOutputTokens: PLAIN_MAX_TOKENS, json: false  });
@@ -249,12 +234,11 @@ export const runChat = async ({ message, inputModality = 'text', sessionId = nul
  */
 export const runChatStream = async ({ message, inputModality = 'text', sessionId = null, userId = null, turnIndex, stt = null, clientTranscript, language = null, onDelta }) => {
   const prep = await prepareTurn({ message, inputModality, sessionId, userId, language, turnIndex });
-  if (prep.shortCircuit) return { ...prep.shortCircuit, streamed: false };
 
   const t0 = Date.now();
   let raw; let usedModel; let firstTokenMs = null; let streamed = false;
 
-  if (generateStream && !STRUCTURED) {
+  if (generateStream && !STRUCTURED && !prep.memoryContext) {
     ({ content: raw, model: usedModel, firstTokenMs } = await generateStream(prep.messages, {
       maxOutputTokens: PLAIN_MAX_TOKENS,
       onDelta: (d) => { streamed = true; onDelta?.(d); },
@@ -266,7 +250,7 @@ export const runChatStream = async ({ message, inputModality = 'text', sessionId
   const latencyMs = Date.now() - t0;
   logger.info('[chat] LLM responded', { latencyMs, firstTokenMs, streamed, provider: LLM_PROVIDER_KEY, model: usedModel ?? 'unknown' });
 
-  const result = finalizeTurn({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModality, sessionId, userId, stt, clientTranscript });
+  const result = await finalizeTurn({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModality, sessionId, userId, stt, clientTranscript });
   return { ...result, streamed, llmFirstTokenMs: firstTokenMs };
 };
 

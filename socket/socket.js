@@ -31,10 +31,10 @@ import { isUuid, normId } from '../utils/ids.js';
  *   { type: 'session.deleted', sessionId }              chat deleted on another device
  *   { type: 'session.cleared' }                         ack of session.new
  *   { type: 'pong' }
- *   { type: 'text',   text, degraded? }
- *   { type: 'audio',  mimeType, data (base64), transcript, text }
- *   { type: 'audio_chunk', seq, text, mimeType?, data? }   data/mimeType absent if that chunk's TTS failed
- *   { type: 'audio_end', transcript, text, degraded? }
+ *   { type: 'text', sessionId, text, degraded? }
+ *   { type: 'audio', sessionId, mimeType, data (base64), transcript, text }
+ *   { type: 'audio_chunk', sessionId, seq, text, mimeType?, data? }   data/mimeType absent if that chunk's TTS failed
+ *   { type: 'audio_end', sessionId, transcript, text, degraded? }
  *   { type: 'error',  code, message }
  *
  * Connect with ws://host:port/?token=<accessToken>[&sessionId=<uuid>][&channel=app|web|device][&deviceId=...]
@@ -43,7 +43,7 @@ import { isUuid, normId } from '../utils/ids.js';
 
 // Local testing only: lets clients claim a userId from the query string. Never enable in production.
 const ALLOW_ANON = process.env.WS_ALLOW_ANON === 'true';
-if (ALLOW_ANON) logger.warn('[ws] WS_ALLOW_ANON is on: unauthenticated clients can claim any userId');
+if (ALLOW_ANON) logger.warn('[ws] WS_ALLOW_ANON is on: anonymous conversations are isolated');
 
 const MAX_PAYLOAD   = Number(process.env.WS_MAX_PAYLOAD ?? 8 * 1024 * 1024);
 const HEARTBEAT_MS  = 30_000;
@@ -95,22 +95,33 @@ const prepareSession = async (ws, msg) => {
   if (explicit && typeof msg.sessionId !== 'string') throw new sessions.SessionError('INVALID_SESSION_ID', 400);
   // Devices (identified by a deviceId) follow the idle window; everything else stays in the connection's current chat.
   const idleMode = ws.channel === 'device' && !!ws.deviceId;
-  const sticky = !explicit && !idleMode ? ws.sessionId : null;
+  const sticky = !explicit && (!idleMode || ws.resume) ? ws.sessionId : null;
   const base = { userId: ws.userId, channel: ws.channel, deviceId: ws.deviceId };
 
   let s;
   try {
-    s = await sessions.resolve({ ...base, sessionId: explicit ? msg.sessionId : sticky });
+    s = await sessions.resolve({ ...base, fresh: ws.fresh, sessionId: explicit ? msg.sessionId : sticky });
   } catch (err) {
-    if (!(err instanceof sessions.SessionError) || err.code !== 'SESSION_NOT_FOUND' || !sticky) throw err;
+    if (!(err instanceof sessions.SessionError) || err.code !== 'SESSION_NOT_FOUND' || !sticky || ws.resume) throw err;
     s = await sessions.resolve({ ...base, sessionId: null }); // the chat this socket was in was deleted
   }
 
+  ws.fresh = false;
+  // Keep the selection until the first successful turn updates the device cache.
+  ws.resume = idleMode;
   ws.sessionId = s.sessionId;
   if (s.created) send(ws, { id: msg.id ?? undefined, type: 'session.created', sessionId: s.sessionId });
 
-  const turn = await sessions.nextTurn(s.sessionId);
-  return { persisted: true, sessionId: s.sessionId, turn, turnIndex: (turn - 1) * 2 };
+  return { persisted: true, sessionId: s.sessionId };
+};
+
+const withTurn = async (ws, msg, handle) => {
+  const sess = await prepareSession(ws, msg);
+  if (!sess.persisted) return handle(sess);
+  return sessions.inSession(sess.sessionId, async () => {
+    const turn = await sessions.nextTurn(sess.sessionId, ws.userId);
+    return handle({ ...sess, turn, turnIndex: (turn - 1) * 2 });
+  });
 };
 
 const pipelineContext = (ws, sess) => ({
@@ -119,10 +130,10 @@ const pipelineContext = (ws, sess) => ({
   ...(sess.persisted ? { turnIndex: sess.turnIndex } : {}),
 });
 
-/** After the reply is out: bookkeeping, title, memory. Turns that were not saved to Mongo do not count. */
-const finishTurn = (ws, sess, r) => {
+/** Commit the saved turn before acknowledging it. Turns that were not saved to Mongo do not count. */
+const finishTurn = async (ws, sess, r) => {
   if (!sess.persisted || !r.chatResult?.userMessageId) return;
-  sessions.afterTurn({
+  await sessions.afterTurn({
     sessionId: sess.sessionId,
     userId: ws.userId,
     channel: ws.channel,
@@ -132,85 +143,79 @@ const finishTurn = (ws, sess, r) => {
     assistantText: r.replyText,
     emit: (evt) => sendToUser(ws.userId, evt),
   });
+  ws.resume = false;
 };
 
 /** Blocking path: one reply for the whole turn. */
-const handleInteraction = async (ws, msg) => {
+const handleInteraction = async (ws, msg, sess) => {
   const id = msg.id ?? undefined;
+  const r = await processInteraction({
+    input: msg,
+    context: pipelineContext(ws, sess),
+    runChat,
+  });
 
-  try {
-    const sess = await prepareSession(ws, msg);
-    const r = await processInteraction({
-      input: msg,
-      context: pipelineContext(ws, sess),
-      runChat,
+  await finishTurn(ws, sess, r);
+  if (r.outputModality === 'audio') {
+    send(ws, {
+      id,
+      type: 'audio', sessionId: sess.sessionId,
+      mimeType: r.replyAudio.mimeType,
+      data: r.replyAudio.buffer.toString('base64'),
+      transcript: r.userText, // what ANNA heard — lets the client show captions / let the user correct
+      text: r.replyText,
     });
-
-    if (r.outputModality === 'audio') {
-      send(ws, {
-        id,
-        type: 'audio',
-        mimeType: r.replyAudio.mimeType,
-        data: r.replyAudio.buffer.toString('base64'),
-        transcript: r.userText, // what ANNA heard — lets the client show captions / let the user correct
-        text: r.replyText,
-      });
-    } else {
-      send(ws, { id, type: 'text', text: r.replyText, ...(r.degraded ? { degraded: true } : {}) });
-    }
-
-    finishTurn(ws, sess, r);
-    logOutcome(r);
-  } catch (err) {
-    sendError(ws, id, err, 'Interaction failed');
+  } else {
+    send(ws, { id, type: 'text', sessionId: sess.sessionId, text: r.replyText, ...(r.degraded ? { degraded: true } : {}) });
   }
+
+  logOutcome(r);
 };
 
 /** Streaming path (audio in only): sends each sentence's audio as soon as it is synthesized. */
-const handleAudioStream = async (ws, msg) => {
+const handleAudioStream = async (ws, msg, sess) => {
   const id = msg.id ?? undefined;
+  const r = await processInteractionStream({
+    input: msg,
+    context: pipelineContext(ws, sess),
+    runChatStream,
+    onAudioChunk: async ({ seq, text, audio }) => {
+      send(ws, {
+        id,
+        type: 'audio_chunk', sessionId: sess.sessionId,
+        seq,
+        text,
+        ...(audio ? { mimeType: audio.mimeType, data: audio.buffer.toString('base64') } : {}),
+      });
+    },
+  });
 
-  try {
-    const sess = await prepareSession(ws, msg);
-    const r = await processInteractionStream({
-      input: msg,
-      context: pipelineContext(ws, sess),
-      runChatStream,
-      onAudioChunk: async ({ seq, text, audio }) => {
-        send(ws, {
-          id,
-          type: 'audio_chunk',
-          seq,
-          text,
-          ...(audio ? { mimeType: audio.mimeType, data: audio.buffer.toString('base64') } : {}),
-        });
-      },
-    });
+  await finishTurn(ws, sess, r);
+  send(ws, {
+    id,
+    type: 'audio_end', sessionId: sess.sessionId,
+    transcript: r.userText,
+    text: r.replyText,
+    ...(r.degraded ? { degraded: true } : {}),
+  });
 
-    send(ws, {
-      id,
-      type: 'audio_end',
-      transcript: r.userText,
-      text: r.replyText,
-      ...(r.degraded ? { degraded: true } : {}),
-    });
-
-    finishTurn(ws, sess, r);
-    logOutcome(r);
-  } catch (err) {
-    sendError(ws, id, err, 'Stream failed');
-  }
+  logOutcome(r);
 };
 
 const routeInteraction = async (ws, msg) => {
   if (msg?.type === 'session.new') {
     // Runs inside the per-connection queue, so messages sent before it still land in the old chat.
+    ws.fresh = true;
+    ws.resume = false;
     ws.sessionId = ws.persistSessions ? null : randomUUID();
     return send(ws, { id: msg.id ?? undefined, type: 'session.cleared' });
   }
-  return msg?.type === 'audio' && msg.stream === true
-    ? handleAudioStream(ws, msg)
-    : handleInteraction(ws, msg ?? {});
+  try {
+    const handle = msg?.type === 'audio' && msg.stream === true ? handleAudioStream : handleInteraction;
+    await withTurn(ws, msg ?? {}, sess => handle(ws, msg ?? {}, sess));
+  } catch (err) {
+    sendError(ws, msg?.id, err, 'Interaction failed');
+  }
 };
 
 export const createSocketServer = (httpServer) => {
@@ -225,7 +230,7 @@ export const createSocketServer = (httpServer) => {
     const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     const token  = bearer || url.searchParams.get('token');
     if (ALLOW_ANON && !token) {
-      ws.userId = url.searchParams.get('userId') ?? null;
+      ws.userId = null;
     } else {
       try {
         const a = verifyAccess(token);
@@ -242,11 +247,12 @@ export const createSocketServer = (httpServer) => {
     ws.persistSessions = isUuid(ws.userId);
     if (ws.persistSessions) {
       ws.userId = ws.userId.toLowerCase();
-      ws.sessionId = normId(requestedSession); // null until the first message creates a chat
+      ws.sessionId = normId(requestedSession);
+      ws.resume = !!ws.sessionId; // null until the first message creates a chat
       if (requestedSession && !ws.sessionId) logger.warn('[ws] Ignoring invalid sessionId (must be a UUID)');
       register(ws.userId, ws);
     } else {
-      ws.sessionId = requestedSession ? requestedSession.slice(0, 64) : randomUUID();
+      ws.sessionId = randomUUID();
     }
     ws.isAlive   = true;
     ws.pending   = 0;

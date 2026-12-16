@@ -1,3 +1,4 @@
+import { annaVoice } from '../utils/annaVoice.js';
 import logger from '../utils/logger.js';
 import { toSpokenText } from '../utils/speechText.js';
 import { SentenceSplitter } from '../utils/sentenceStream.js';
@@ -113,7 +114,8 @@ export const processInteractionStream = async ({ input, context = {}, runChatStr
   const ttsMeta = { chunks: 0, failed: 0, chars: 0, spoken: [], provider: null, voice: null, languageCode: null };
   let seq = 0; let tailPromise = Promise.resolve(); let gotDelta = false; let firstTtsStart = null;
 
-  const enqueue = (sentence) => {
+  const enqueue = (rawSentence) => {
+    const sentence = gotDelta ? annaVoice(rawSentence) : rawSentence;
     const spoken = toSpokenText(sentence);
     if (!spoken) return;
     const mySeq = seq++;
@@ -145,7 +147,7 @@ export const processInteractionStream = async ({ input, context = {}, runChatStr
   timings.llmFirstTokenMs = chatResult.llmFirstTokenMs;
 
   if (gotDelta) splitter.flush().forEach(enqueue);
-  else enqueue(chatResult.reply); // memory short-circuit, structured mode or non-streaming provider
+  else enqueue(chatResult.reply); // verbatim recall, structured mode or non-streaming provider
 
   await tailPromise;
   timings.ttsMs = firstTtsStart ? Date.now() - firstTtsStart : undefined;

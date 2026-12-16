@@ -35,13 +35,15 @@ const publicSession = (s) => ({
 
 // Sidebar list, newest activity first. A chat appears once its first reply is saved.
 export const list = async (req, res) => {
-  const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100);
+  const limit = Math.min(Math.max(Math.trunc(Number(req.query.limit)) || 30, 1), 100);
+  const search = req.query.q ?? '';
+  if (typeof search !== 'string' || search.length > 200) throw new AppError(400, 'INVALID_SEARCH', 'Invalid search');
   let cursor = null;
   if (req.query.cursor) {
     cursor = dec(req.query.cursor);
     if (!cursor) throw new AppError(400, 'INVALID_CURSOR', 'Invalid cursor');
   }
-  const { items, nextCursor } = await repo.list(req.auth.sub, { limit, cursor });
+  const { items, nextCursor } = await repo.list(req.auth.sub, { limit, cursor, search: search.trim() || null });
   res.json({ items: items.map(publicSession), nextCursor: enc(nextCursor) });
 };
 
@@ -51,7 +53,7 @@ export const messages = async (req, res) => {
   const id = idParam(req);
   if (!(await repo.get(id, req.auth.sub))) throw new AppError(404, 'NOT_FOUND', 'Chat not found');
 
-  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  const limit = Math.min(Math.max(Math.trunc(Number(req.query.limit)) || 50, 1), 200);
   const q = { sessionId: id, userId: req.auth.sub, sessionDeleted: { $ne: true } };
   if (req.query.before !== undefined) {
     const before = Number(req.query.before);

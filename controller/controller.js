@@ -20,19 +20,21 @@ export const chat = async (req, res) => {
 
   try {
     const s = await sessions.resolve({ userId, sessionId, channel: channel === 'web' ? 'web' : 'app' });
-    const turn = await sessions.nextTurn(s.sessionId);
-    const r = await runChat({
-      message: text, inputModality: 'text', sessionId: s.sessionId, userId, turnIndex: (turn - 1) * 2,
-    });
-
-    if (r.userMessageId) { // memory short-circuit replies are not stored, so they are not a turn
-      sessions.afterTurn({
-        sessionId: s.sessionId, userId, channel: 'app', turn,
-        userText: text.trim(), assistantText: r.reply,
-        emit: (evt) => sendToUser(userId, evt), // other devices of this user see the new chat/title live
+    return await sessions.inSession(s.sessionId, async () => {
+      const turn = await sessions.nextTurn(s.sessionId, userId);
+      const r = await runChat({
+        message: text, inputModality: 'text', sessionId: s.sessionId, userId, turnIndex: (turn - 1) * 2,
       });
-    }
-    return res.status(200).json({ success: true, reply: r.reply, sessionId: s.sessionId });
+
+      if (r.userMessageId) {
+        await sessions.afterTurn({
+          sessionId: s.sessionId, userId, channel: channel === 'web' ? 'web' : 'app', turn,
+          userText: text.trim(), assistantText: r.reply,
+          emit: (evt) => sendToUser(userId, evt), // other devices of this user see the new chat/title live
+        });
+      }
+      return res.status(200).json({ success: true, reply: r.reply, sessionId: s.sessionId });
+    });
   } catch (err) {
     logger.error('[http] Chat failed', { message: err.message, status: err.status, code: err.code });
     const status = err.status && err.status < 500 ? err.status : err.status ? 502 : 500;

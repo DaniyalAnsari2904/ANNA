@@ -93,7 +93,8 @@ test('text in -> text out, no STT/TTS', async () => {
   assert.equal(calls.stt, 0);
   assert.equal(calls.tts, 0);
   assert.equal(calls.runChat[0].inputModality, 'text');
-  assert.equal(calls.runChat[0].sessionId, 's1');
+  assert.notEqual(calls.runChat[0].sessionId, 's1');
+  assert.equal(calls.runChat[0].userId, null);
   assert.equal(calls.runChat[0].stt, null);
   assert.equal(calls.runChat[0].turnIndex, undefined, 'anonymous sockets use the legacy turn counter');
   ws.close();
@@ -110,8 +111,9 @@ test('anonymous dev socket: no stored chats, no session events, session.new rota
   assert.equal(cleared.id, 'n1');
   ws.send(JSON.stringify({ type: 'text', text: 'two' }));
   assert.equal((await ws.next()).type, 'text');
-  assert.equal(calls.runChat[0].sessionId, 's1');
-  assert.notEqual(calls.runChat[1].sessionId, 's1');
+  assert.notEqual(calls.runChat[0].sessionId, 's1');
+  assert.equal(calls.runChat[0].userId, null);
+  assert.notEqual(calls.runChat[1].sessionId, calls.runChat[0].sessionId);
   ws.close();
 });
 

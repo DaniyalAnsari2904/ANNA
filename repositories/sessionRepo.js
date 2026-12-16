@@ -36,15 +36,17 @@ export async function get(id, userId) {
   return mapRow(recordset[0]);
 }
 
-export async function list(userId, { limit = 30, cursor = null } = {}) {
+export async function list(userId, { limit = 30, cursor = null, search = null } = {}) {
   const { recordset } = await getPool().request()
     .input('userId', sql.UniqueIdentifier, userId)
+    .input('search', sql.NVarChar(200), search)
     .input('take', sql.Int, limit + 1)
     .input('t', sql.DateTime2(3), cursor?.t ? new Date(cursor.t) : null)
     .input('cid', sql.UniqueIdentifier, cursor?.id ?? null)
     .query(`
       SELECT TOP (@take) * FROM dbo.chat_sessions
       WHERE user_id = @userId AND deleted_at IS NULL AND turn_count > 0
+        AND (@search IS NULL OR CHARINDEX(@search, title) > 0)
         AND (@t IS NULL OR last_message_at < @t OR (last_message_at = @t AND id < @cid))
       ORDER BY last_message_at DESC, id DESC`);
   const items = recordset.slice(0, limit).map(mapRow);
@@ -57,11 +59,16 @@ export async function list(userId, { limit = 30, cursor = null } = {}) {
   };
 }
 
-export async function getTurnCount(id) {
+// One SQL update serializes reservations across servers, including after Redis loss.
+export async function reserveTurn(id, userId) {
   const { recordset } = await getPool().request()
     .input('id', sql.UniqueIdentifier, id)
-    .query('SELECT turn_count FROM dbo.chat_sessions WHERE id = @id');
-  return recordset[0]?.turn_count ?? 0;
+    .input('userId', sql.UniqueIdentifier, userId)
+    .query(`UPDATE dbo.chat_sessions
+            SET reserved_turn = CASE WHEN reserved_turn < turn_count THEN turn_count ELSE reserved_turn END + 1
+            OUTPUT inserted.reserved_turn
+            WHERE id = @id AND user_id = @userId AND deleted_at IS NULL`);
+  return recordset[0]?.reserved_turn;
 }
 
 /**
@@ -77,7 +84,7 @@ export async function recordTurn(id, turn) {
                 last_message_at = SYSUTCDATETIME()
             OUTPUT inserted.title_source
             WHERE id = @id AND deleted_at IS NULL`);
-  return { titlePending: recordset[0]?.title_source === 'pending' };
+  return { active: !!recordset.length, titlePending: recordset[0]?.title_source === 'pending' };
 }
 
 /** allowedSources guards against overwriting a user rename. Values come from code, never from input. */
@@ -109,7 +116,7 @@ export async function findActiveForDevice(userId, deviceId, idleSec) {
     .input('deviceId', sql.NVarChar(64), deviceId)
     .input('idle', sql.Int, idleSec)
     .query(`SELECT TOP (1) id FROM dbo.chat_sessions
-            WHERE user_id = @userId AND device_id = @deviceId AND deleted_at IS NULL
+            WHERE user_id = @userId AND device_id = @deviceId AND turn_count > 0 AND deleted_at IS NULL
               AND last_message_at > DATEADD(second, -@idle, SYSUTCDATETIME())
             ORDER BY last_message_at DESC`);
   return normId(recordset[0]?.id);
