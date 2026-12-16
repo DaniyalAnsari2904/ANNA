@@ -17,6 +17,10 @@ ws.on('error', (e) => { console.error('socket error:', e.message); process.exit(
 
 ws.on('message', (raw) => {
   const msg = JSON.parse(raw.toString());
+  if (msg.type?.startsWith('session.')) { // chat events (needs a real token): show them, keep waiting for the reply
+    console.log('event :', msg.type, msg.title ?? msg.sessionId ?? '');
+    return;
+  }
   if (msg.type === 'ready') {
     const payload = mode === 'text'
       ? { type: 'text', text: arg, id: 't1' }
@@ -30,5 +34,5 @@ ws.on('message', (raw) => {
   } else {
     console.log(msg);
   }
-  ws.close();
+  setTimeout(() => ws.close(), process.env.WS_TOKEN ? 2000 : 0); // grace period: the chat title arrives just after the reply
 });

@@ -5,18 +5,31 @@ import { verifyAccess } from '../utils/jwt.js';
 import { runChat, runChatStream } from '../services/chat.service.js';
 import { processInteraction, processInteractionStream } from '../services/voicePipeline.js';
 import { recordVoiceOutcome } from '../services/voiceLog.service.js';
+import * as sessions from '../services/sessionService.js';
+import { register, unregister, sendToUser } from './registry.js';
+import { isUuid, normId } from '../utils/ids.js';
 
 /*
  * Protocol (JSON over WebSocket)
  *
  * client -> server
  *   { type: 'ping' }
- *   { type: 'text',  text, id? }                        ('message' accepted as a legacy alias)
- *   { type: 'audio', mimeType, data (base64), id?, stream? }
+ *   { type: 'text',  text, id?, sessionId? }            ('message' accepted as a legacy alias)
+ *   { type: 'audio', mimeType, data (base64), id?, stream?, sessionId? }
  *       stream: true -> reply arrives as audio_chunk events + audio_end
+ *   { type: 'session.new' }                             next message starts a new chat
+ *
+ * Chats: the first message of a chat creates it (nothing is created on connect). A connection stays in
+ * its current chat until it sends `session.new` or a message with another `sessionId` (a UUID; an
+ * unknown UUID is created, so clients may mint ids themselves). Voice devices (channel=device) have
+ * no "new chat" button: they stay in one chat until SESSION_IDLE_MINUTES of silence.
  *
  * server -> client   (reply modality mirrors the input modality; `id` is echoed)
- *   { type: 'ready',  sessionId }
+ *   { type: 'ready',  sessionId }                       sessionId is null until the first message
+ *   { type: 'session.created', sessionId }              sent before the reply, first message of a chat
+ *   { type: 'session.updated', sessionId, title }       title set / upgraded / renamed (all your devices)
+ *   { type: 'session.deleted', sessionId }              chat deleted on another device
+ *   { type: 'session.cleared' }                         ack of session.new
  *   { type: 'pong' }
  *   { type: 'text',   text, degraded? }
  *   { type: 'audio',  mimeType, data (base64), transcript, text }
@@ -24,7 +37,7 @@ import { recordVoiceOutcome } from '../services/voiceLog.service.js';
  *   { type: 'audio_end', transcript, text, degraded? }
  *   { type: 'error',  code, message }
  *
- * Connect with ws://host:port/?sessionId=...&token=<accessToken>
+ * Connect with ws://host:port/?token=<accessToken>[&sessionId=<uuid>][&channel=app|web|device][&deviceId=...]
  * (or send an `Authorization: Bearer <accessToken>` header). Invalid token -> close code 4401.
  */
 
@@ -35,6 +48,7 @@ if (ALLOW_ANON) logger.warn('[ws] WS_ALLOW_ANON is on: unauthenticated clients c
 const MAX_PAYLOAD   = Number(process.env.WS_MAX_PAYLOAD ?? 8 * 1024 * 1024);
 const HEARTBEAT_MS  = 30_000;
 const MAX_PENDING   = Number(process.env.WS_MAX_PENDING ?? 5);
+const CHANNELS      = new Set(['app', 'web', 'device']);
 
 const send = (ws, payload) => {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
@@ -55,24 +69,80 @@ const sendError = (ws, id, err, label) => {
   });
 };
 
-// Log after the reply is sent so it never adds latency
+// Log after the reply is sent so it never adds latency. chat.service does not wait for its Mongo
+// insert, so wait for it here: updating a row that is not written yet matches nothing and the voice
+// outcome (output modality, TTS, timings) would be silently lost from the training data.
 const logOutcome = (r) =>
-  recordVoiceOutcome({
-    assistantMessageId: r.chatResult.assistantMessageId,
-    outputModality: r.outputModality,
-    degraded: r.degraded,
-    tts: r.tts,
-    timings: r.timings,
-  }).catch((e) => logger.error('[ws] Voice outcome log failed', { message: e.message }));
+  Promise.resolve(r.chatResult.persisted)
+    .then(() => recordVoiceOutcome({
+      assistantMessageId: r.chatResult.assistantMessageId,
+      outputModality: r.outputModality,
+      degraded: r.degraded,
+      tts: r.tts,
+      timings: r.timings,
+    }))
+    .catch((e) => logger.error('[ws] Voice outcome log failed', { message: e.message }));
+
+/**
+ * Finds or creates the chat for this message and reserves its turn number.
+ * Anonymous dev sockets (WS_ALLOW_ANON, userId is not an account id) get no stored chats:
+ * they keep the old behaviour of one ad-hoc session per connection.
+ */
+const prepareSession = async (ws, msg) => {
+  if (!ws.persistSessions) return { persisted: false, sessionId: ws.sessionId };
+
+  const explicit = msg.sessionId !== undefined && msg.sessionId !== null;
+  if (explicit && typeof msg.sessionId !== 'string') throw new sessions.SessionError('INVALID_SESSION_ID', 400);
+  // Devices (identified by a deviceId) follow the idle window; everything else stays in the connection's current chat.
+  const idleMode = ws.channel === 'device' && !!ws.deviceId;
+  const sticky = !explicit && !idleMode ? ws.sessionId : null;
+  const base = { userId: ws.userId, channel: ws.channel, deviceId: ws.deviceId };
+
+  let s;
+  try {
+    s = await sessions.resolve({ ...base, sessionId: explicit ? msg.sessionId : sticky });
+  } catch (err) {
+    if (!(err instanceof sessions.SessionError) || err.code !== 'SESSION_NOT_FOUND' || !sticky) throw err;
+    s = await sessions.resolve({ ...base, sessionId: null }); // the chat this socket was in was deleted
+  }
+
+  ws.sessionId = s.sessionId;
+  if (s.created) send(ws, { id: msg.id ?? undefined, type: 'session.created', sessionId: s.sessionId });
+
+  const turn = await sessions.nextTurn(s.sessionId);
+  return { persisted: true, sessionId: s.sessionId, turn, turnIndex: (turn - 1) * 2 };
+};
+
+const pipelineContext = (ws, sess) => ({
+  sessionId: sess.sessionId,
+  userId: ws.userId,
+  ...(sess.persisted ? { turnIndex: sess.turnIndex } : {}),
+});
+
+/** After the reply is out: bookkeeping, title, memory. Turns that were not saved to Mongo do not count. */
+const finishTurn = (ws, sess, r) => {
+  if (!sess.persisted || !r.chatResult?.userMessageId) return;
+  sessions.afterTurn({
+    sessionId: sess.sessionId,
+    userId: ws.userId,
+    channel: ws.channel,
+    deviceId: ws.deviceId,
+    turn: sess.turn,
+    userText: r.userText,
+    assistantText: r.replyText,
+    emit: (evt) => sendToUser(ws.userId, evt),
+  });
+};
 
 /** Blocking path: one reply for the whole turn. */
 const handleInteraction = async (ws, msg) => {
   const id = msg.id ?? undefined;
 
   try {
+    const sess = await prepareSession(ws, msg);
     const r = await processInteraction({
       input: msg,
-      context: { sessionId: ws.sessionId, userId: ws.userId },
+      context: pipelineContext(ws, sess),
       runChat,
     });
 
@@ -89,6 +159,7 @@ const handleInteraction = async (ws, msg) => {
       send(ws, { id, type: 'text', text: r.replyText, ...(r.degraded ? { degraded: true } : {}) });
     }
 
+    finishTurn(ws, sess, r);
     logOutcome(r);
   } catch (err) {
     sendError(ws, id, err, 'Interaction failed');
@@ -100,9 +171,10 @@ const handleAudioStream = async (ws, msg) => {
   const id = msg.id ?? undefined;
 
   try {
+    const sess = await prepareSession(ws, msg);
     const r = await processInteractionStream({
       input: msg,
-      context: { sessionId: ws.sessionId, userId: ws.userId },
+      context: pipelineContext(ws, sess),
       runChatStream,
       onAudioChunk: async ({ seq, text, audio }) => {
         send(ws, {
@@ -123,23 +195,33 @@ const handleAudioStream = async (ws, msg) => {
       ...(r.degraded ? { degraded: true } : {}),
     });
 
+    finishTurn(ws, sess, r);
     logOutcome(r);
   } catch (err) {
     sendError(ws, id, err, 'Stream failed');
   }
 };
 
-const routeInteraction = (ws, msg) =>
-  msg?.type === 'audio' && msg.stream === true
+const routeInteraction = async (ws, msg) => {
+  if (msg?.type === 'session.new') {
+    // Runs inside the per-connection queue, so messages sent before it still land in the old chat.
+    ws.sessionId = ws.persistSessions ? null : randomUUID();
+    return send(ws, { id: msg.id ?? undefined, type: 'session.cleared' });
+  }
+  return msg?.type === 'audio' && msg.stream === true
     ? handleAudioStream(ws, msg)
     : handleInteraction(ws, msg ?? {});
+};
 
 export const createSocketServer = (httpServer) => {
   const wss = new WebSocketServer({ server: httpServer, maxPayload: MAX_PAYLOAD });
 
   wss.on('connection', (ws, req) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    ws.sessionId = url.searchParams.get('sessionId') ?? randomUUID();
+    const requestedSession = url.searchParams.get('sessionId');
+    const channel = url.searchParams.get('channel');
+    ws.channel  = CHANNELS.has(channel) ? channel : 'app';
+    ws.deviceId = (url.searchParams.get('deviceId') ?? '').trim().slice(0, 64) || null;
     const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     const token  = bearer || url.searchParams.get('token');
     if (ALLOW_ANON && !token) {
@@ -155,6 +237,16 @@ export const createSocketServer = (httpServer) => {
         send(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Invalid or missing token' });
         return ws.close(4401, 'unauthorized');
       }
+    }
+    // Real accounts get stored chats; anonymous dev sockets keep one ad-hoc session per connection.
+    ws.persistSessions = isUuid(ws.userId);
+    if (ws.persistSessions) {
+      ws.userId = ws.userId.toLowerCase();
+      ws.sessionId = normId(requestedSession); // null until the first message creates a chat
+      if (requestedSession && !ws.sessionId) logger.warn('[ws] Ignoring invalid sessionId (must be a UUID)');
+      register(ws.userId, ws);
+    } else {
+      ws.sessionId = requestedSession ? requestedSession.slice(0, 64) : randomUUID();
     }
     ws.isAlive   = true;
     ws.pending   = 0;
@@ -184,7 +276,10 @@ export const createSocketServer = (httpServer) => {
         .finally(() => { ws.pending -= 1; });
     });
 
-    ws.on('close', (code) => logger.info('[ws] Client disconnected', { sessionId: ws.sessionId, code }));
+    ws.on('close', (code) => {
+      if (ws.persistSessions) unregister(ws.userId, ws);
+      logger.info('[ws] Client disconnected', { sessionId: ws.sessionId, code });
+    });
     ws.on('error', (err) => logger.error('[ws] Socket error', { message: err.message, sessionId: ws.sessionId }));
   });
 

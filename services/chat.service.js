@@ -18,22 +18,17 @@ import { getEmotion }                         from '../providers/emotion/index.j
 import { Message }                            from '../models/message.model.js';
 import { Type }                               from '@google/genai';
 import { unwrapReply }                        from '../utils/unwrapReply.js';
+import { getLlm, llmProviderKey }             from '../providers/llm/index.js';
+import { getPromptBlock }                     from './userMemory.service.js';
 
 dotenv.config();
 
 // ─── LLM provider (provider-agnostic; swap via LLM_PROVIDER) ──────────────────
-const PROVIDERS = {
-  gemini:     () => import('../providers/llm/gemini.js'),
-  cerebras:   () => import('../providers/llm/cerebras.js'),
-  openrouter: () => import('../providers/llm/openrouter.provider.js'),
-};
+// Same loader as titles and memory extraction (providers/llm/index.js): one provider everywhere.
+// An unknown LLM_PROVIDER still fails fast at startup.
+export const LLM_PROVIDER_KEY = llmProviderKey();
 
-export const LLM_PROVIDER_KEY = process.env.LLM_PROVIDER ?? 'openrouter';
-if (!PROVIDERS[LLM_PROVIDER_KEY]) {
-  throw new Error(`[chat] Unknown LLM_PROVIDER="${LLM_PROVIDER_KEY}". Valid: ${Object.keys(PROVIDERS).join(', ')}`);
-}
-
-const llm = await PROVIDERS[LLM_PROVIDER_KEY]();
+const llm = await getLlm();
 const { generate } = llm;
 const generateStream = typeof llm.generateStream === 'function' ? llm.generateStream : null;
 logger.info('[chat] LLM provider loaded', { provider: LLM_PROVIDER_KEY, streaming: !!generateStream });
@@ -43,6 +38,10 @@ logger.info('[chat] LLM provider loaded', { provider: LLM_PROVIDER_KEY, streamin
 // Set LLM_STRUCTURED_OUTPUT=true to restore the old JSON contract (disables streaming).
 const STRUCTURED = process.env.LLM_STRUCTURED_OUTPUT === 'true';
 const PLAIN_MAX_TOKENS = Number(process.env.LLM_PLAIN_MAX_TOKENS ?? 400);
+
+// CHANGED: 'session' = prompt history isolated per chat (Claude/ChatGPT behaviour);
+// 'user' = one continuous thread across all chats (old behaviour).
+const HISTORY_SCOPE = process.env.HISTORY_SCOPE ?? 'session';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const REGISTERS = ['formal', 'casual', 'banter', 'emotional', 'task', 'romantic', 'advisory'];
@@ -96,10 +95,12 @@ const labelEmotionAsync = (userMessageId, text) =>
     .catch((err) => logger.warn('[chat] Emotion labeling failed', { message: err.message }));
 
 // ─── Turn preparation (everything before the LLM call) ────────────────────────
-const prepareTurn = async ({ message, inputModality, sessionId, userId, language }) => {
+// CHANGED: accepts `turnIndex` (index of the USER message in the session, 0-based, from sessionService).
+const prepareTurn = async ({ message, inputModality, sessionId, userId, language, turnIndex }) => {
   const userInput = String(message ?? '').trim();
   if (!userInput) throw failWith('text is required', 400);
-  logger.info('[chat] Incoming message', { preview: userInput.slice(0, 60), inputModality, language });
+  if (!sessionId) throw failWith('sessionId is required', 400); // CHANGED: resolve via sessionService first
+  logger.info('[chat] Incoming message', { preview: userInput.slice(0, 60), inputModality, language, sessionId });
 
   const scope = scopeKey({ sessionId, userId });
   await pendingWrites.get(scope); // previous turn must be stored before we read history/gap
@@ -109,11 +110,17 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
 
   // Independent reads run together instead of one after another.
   const memoryIntent = detectMemoryIntent(userInput);
-  const [gap, history, turnIdx, memoryContext] = await Promise.all([
-    detectGap({ userId, before: turnStart }),
-    getHistory({ userId }),
-    nextTurnIndexes({ sessionId, userId }),
+  const [gap, history, turnIdx, memoryContext, userMemory] = await Promise.all([
+    detectGap({ userId, before: turnStart }), // stays user-scoped: gap/re-engagement is across chats
+    // CHANGED: conversation.service.getHistory must filter by sessionId when it is truthy
+    getHistory({ userId, sessionId: HISTORY_SCOPE === 'session' ? sessionId : null }),
+    // CHANGED: handler-supplied index (Redis counter) wins; legacy counter only as fallback
+    Number.isInteger(turnIndex)
+      ? Promise.resolve({ user: turnIndex, assistant: turnIndex + 1 })
+      : nextTurnIndexes({ sessionId, userId }),
     memoryIntent.isMemoryQuery ? recallMessages({ ...memoryIntent, userId }) : Promise.resolve(null),
+    // What ANNA knows about this user (profile + things they told her). Cached in Redis; never throws.
+    getPromptBlock({ userId }),
   ]);
   logger.info('[chat] Context loaded', { gapTier: gap.tier, minutesAgo: gap.minutesAgo, turns: history.length, turnIndex: turnIdx.user });
 
@@ -130,6 +137,7 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
     '[CONTEXT — not spoken by the user]',
     renderTimeBlock(clock),
     reEngagement?.content ?? '',
+    userMemory?.text ?? '',
     languageInstruction(language).trim(),
     '[END CONTEXT]',
   ].filter(Boolean).join('\n');
@@ -151,7 +159,11 @@ const prepareTurn = async ({ message, inputModality, sessionId, userId, language
     { role: 'user', content: `${turnContext}\n\n${userInput}${turnLanguageNote(language)}` },
   ];
 
-  return { userInput, scope, gap, reEngagement, clock, turnIdx, messages, timeQuestion: isTimeQuestion(userInput) };
+  return {
+    userInput, scope, gap, reEngagement, clock, turnIdx, messages,
+    memoryFactIds: userMemory?.factIds ?? [],
+    timeQuestion: isTimeQuestion(userInput),
+  };
 };
 
 // ─── Turn finalisation (parse, label, persist) ────────────────────────────────
@@ -162,7 +174,7 @@ const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModa
     throw failWith('Empty reply from model', 502);
   }
 
-  const { userInput, scope, gap, reEngagement, clock, turnIdx, timeQuestion } = prep;
+  const { userInput, scope, gap, reEngagement, clock, turnIdx, timeQuestion, memoryFactIds } = prep;
   const userMessageId = new mongoose.Types.ObjectId();
   const assistantMessageId = new mongoose.Types.ObjectId();
 
@@ -199,7 +211,8 @@ const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModa
       _id: assistantMessageId, userId, sessionId, role: 'assistant', content: reply,
       ...styleFields(reply, STRUCTURED ? llmStyle : null),
       context: { turnIndex: turnIdx.assistant, replyToId: userMessageId },
-      meta: { provider: LLM_PROVIDER_KEY, model: usedModel ?? null, latencyMs, firstTokenMs: firstTokenMs ?? undefined, clock: { iso: clock.iso, tz: clock.tz } },
+      // memoryFactIds: which remembered facts the model saw for this reply (Phase 3: rebuild the exact prompt).
+      meta: { provider: LLM_PROVIDER_KEY, model: usedModel ?? null, latencyMs, firstTokenMs: firstTokenMs ?? undefined, clock: { iso: clock.iso, tz: clock.tz }, memoryFactIds },
       training: { include, flags },
     },
   ];
@@ -207,7 +220,8 @@ const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModa
   // Not awaited: the reply must not wait for the DB. Callers that need the rows (voice
   // outcome update) await `persisted`; the next turn waits on pendingWrites automatically.
   const persisted = persist(scope, docs);
-  if (!STRUCTURED) labelEmotionAsync(userMessageId, userInput);
+  // Label only after the insert: updating a row that is not written yet would match nothing.
+  if (!STRUCTURED) persisted.then(() => labelEmotionAsync(userMessageId, userInput));
 
   return { reply, persisted, userMessageId: String(userMessageId), assistantMessageId: String(assistantMessageId) };
 };
@@ -216,8 +230,8 @@ const finalizeTurn = ({ prep, raw, usedModel, latencyMs, firstTokenMs, inputModa
 /**
  * @returns {{ reply, persisted: Promise, userMessageId, assistantMessageId }}
  */
-export const runChat = async ({ message, inputModality = 'text', sessionId = null, userId = null, stt = null, clientTranscript, language = null }) => {
-  const prep = await prepareTurn({ message, inputModality, sessionId, userId, language });
+export const runChat = async ({ message, inputModality = 'text', sessionId = null, userId = null, turnIndex, stt = null, clientTranscript, language = null }) => {
+  const prep = await prepareTurn({ message, inputModality, sessionId, userId, language, turnIndex });
   if (prep.shortCircuit) return prep.shortCircuit;
 
   const t0 = Date.now();
@@ -233,8 +247,8 @@ export const runChat = async ({ message, inputModality = 'text', sessionId = nul
  * sentences -> TTS). Falls back to one onDelta with the full reply when the provider cannot
  * stream or structured output is on. Returns the same shape as runChat plus llmFirstTokenMs.
  */
-export const runChatStream = async ({ message, inputModality = 'text', sessionId = null, userId = null, stt = null, clientTranscript, language = null, onDelta }) => {
-  const prep = await prepareTurn({ message, inputModality, sessionId, userId, language });
+export const runChatStream = async ({ message, inputModality = 'text', sessionId = null, userId = null, turnIndex, stt = null, clientTranscript, language = null, onDelta }) => {
+  const prep = await prepareTurn({ message, inputModality, sessionId, userId, language, turnIndex });
   if (prep.shortCircuit) return { ...prep.shortCircuit, streamed: false };
 
   const t0 = Date.now();

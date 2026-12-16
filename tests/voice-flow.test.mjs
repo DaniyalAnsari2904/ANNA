@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
 
+process.env.WS_ALLOW_ANON = 'true'; // this suite connects as an anonymous dev socket (?userId=u1&sessionId=s1)
+
 const calls = { runChat: [], stt: 0, tts: 0, outcome: [] };
 let inFlight = 0;
 let maxInFlight = 0;
@@ -12,6 +14,10 @@ const state = { sttText: 'kesi ho', ttsFails: false };
 
 const silent = { info() {}, warn() {}, error() {} };
 mock.module('../utils/logger.js', { defaultExport: silent });
+
+// socket.js now pulls in the session/memory services: keep real Redis/MSSQL out of this mocks-only suite
+mock.module('../config/redis.js', { defaultExport: { status: 'end', on() {} } });
+mock.module('../config/mssql.js', { namedExports: { getPool: () => { throw new Error('MSSQL must not be touched by anonymous sockets'); }, sql: {}, connectMssql: async () => {} } });
 
 mock.module('../services/chat.service.js', {
   namedExports: {
@@ -89,6 +95,23 @@ test('text in -> text out, no STT/TTS', async () => {
   assert.equal(calls.runChat[0].inputModality, 'text');
   assert.equal(calls.runChat[0].sessionId, 's1');
   assert.equal(calls.runChat[0].stt, null);
+  assert.equal(calls.runChat[0].turnIndex, undefined, 'anonymous sockets use the legacy turn counter');
+  ws.close();
+});
+
+test('anonymous dev socket: no stored chats, no session events, session.new rotates the ad-hoc session', async () => {
+  reset();
+  const ws = await connect();
+  ws.send(JSON.stringify({ type: 'text', text: 'one' }));
+  assert.equal((await ws.next()).type, 'text'); // no session.created before it
+  ws.send(JSON.stringify({ type: 'session.new', id: 'n1' }));
+  const cleared = await ws.next();
+  assert.equal(cleared.type, 'session.cleared');
+  assert.equal(cleared.id, 'n1');
+  ws.send(JSON.stringify({ type: 'text', text: 'two' }));
+  assert.equal((await ws.next()).type, 'text');
+  assert.equal(calls.runChat[0].sessionId, 's1');
+  assert.notEqual(calls.runChat[1].sessionId, 's1');
   ws.close();
 });
 

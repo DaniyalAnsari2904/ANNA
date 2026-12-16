@@ -11,6 +11,9 @@ import { createSocketServer } from './socket/socket.js';
 import { connectRedis } from './config/redis.js';
 import { warmUpProviders } from './services/warmup.js';
 import authRouter from './routes/auth.route.js';
+import biometricRouter from './routes/biometric.route.js';
+import sessionsRouter from './routes/sessions.route.js';
+import memoryRouter from './routes/memory.route.js';
 import { connectMssql } from './config/mssql.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -29,6 +32,9 @@ app.get('/health', (_req, res) => res.sendStatus(200));
 // ─── HTTP Routes (kept for backward compatibility) ─────────────────────────────
 app.use('/api/auth', authRouter);
 app.use('/api/anna', chatRouter);
+app.use('/api/biometric', biometricRouter);
+app.use('/api/sessions', sessionsRouter);
+app.use('/api/memory', memoryRouter);
 app.use(errorHandler); // must stay after all routes
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────

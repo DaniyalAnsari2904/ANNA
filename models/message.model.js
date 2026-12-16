@@ -4,32 +4,31 @@ const messageSchema = new mongoose.Schema(
   {
     // ── Identity ──────────────────────────────────────────────
     userId:    { type: String, index: true },
-    sessionId: { type: String, index: true }, // group turns into sessions
+    sessionId: { type: String, required: true, index: true }, // CHANGED: required, new writes must carry a session
+    sessionDeleted: { type: Boolean, default: false },        // NEW: user deleted the chat in the UI (soft); exclude from training export unless consent policy says otherwise
 
     // ── Core ──────────────────────────────────────────────────
     role:    { type: String, enum: ['user', 'assistant'], required: true },
     content: { type: String, required: true },
 
     // ── Language & Style ─────────────────────────────────────
-    // Critical for training — teaches model which register to use when
     language: {
-      detected:  { type: String }, // 'english', 'hindi', 'hinglish'
-      script:    { type: String }, // 'latin', 'devanagari', 'mixed'
+      detected:  { type: String },
+      script:    { type: String },
     },
     style: {
       register:  { type: String, enum: ['formal', 'casual', 'banter', 'emotional', 'task', 'romantic', 'advisory'] },
-      hasAbuse:  { type: Boolean, default: false }, // friendly gali vs hostile — training signal
+      hasAbuse:  { type: Boolean, default: false },
       hasCursing:{ type: Boolean, default: false },
       isHinglish:{ type: Boolean, default: false },
-      length:    { type: String, enum: ['short', 'medium', 'long'] }, // <10 / 10-50 / 50+ words
+      length:    { type: String, enum: ['short', 'medium', 'long'] },
     },
 
     // ── Emotion (Hume AI) ────────────────────────────────────
-    // Store full Hume output + derived summary for fast querying
     emotion: {
-      source:    { type: String, enum: ['hume', 'llm-guess', 'llm-classifier'] }, // who produced the label — filter 'llm-guess' out of training
-      raw:       { type: Object },   // full Hume response blob
-      top:       { type: String },   // e.g. 'joy', 'sadness', 'anger'
+      source:    { type: String, enum: ['hume', 'llm-guess', 'llm-classifier'] },
+      raw:       { type: Object },
+      top:       { type: String },
       scores: {
         joy:        Number,
         sadness:    Number,
@@ -39,49 +38,44 @@ const messageSchema = new mongoose.Schema(
         disgust:    Number,
         neutral:    Number,
       },
-      valence:   { type: Number },   // -1 to 1 (negative → positive)
-      arousal:   { type: Number },   // 0 to 1 (calm → excited)
+      valence:   { type: Number },
+      arousal:   { type: Number },
     },
 
     // ── Mood (session-level derived) ─────────────────────────
-    // Running mood state — set by your context layer, not Hume
     mood: {
       current:   { type: String, enum: ['happy', 'sad', 'frustrated', 'playful', 'anxious', 'neutral', 'romantic'] },
-      shift:     { type: String, enum: ['improved', 'worsened', 'stable'] }, // vs previous turn
+      shift:     { type: String, enum: ['improved', 'worsened', 'stable'] },
       intensity: { type: Number, min: 0, max: 1 },
     },
 
     // ── Conversation Context ──────────────────────────────────
     context: {
-      gapTier:      { type: String }, // 'recent', 'hours', 'days', 'week'
+      gapTier:      { type: String },
       hoursAgo:     { type: Number },
       isReEngagement: { type: Boolean, default: false },
-      turnIndex:    { type: Number }, // position in session (0-based)
-      replyToId:    { type: mongoose.Schema.Types.ObjectId }, // links assistant reply to user msg
+      turnIndex:    { type: Number }, // 0-based position of the message in its chat: user = 2*(turn-1), assistant reply = +1. Source: sessionService.nextTurn()
+      replyToId:    { type: mongoose.Schema.Types.ObjectId },
     },
 
     // ── Provider / Model Metadata ─────────────────────────────
-    // Essential for Phase 3 — know which model generated each response
     meta: {
-      provider:   { type: String }, // 'openrouter', 'groq', 'claude'
-      model:      { type: String }, // exact model slug
+      provider:   { type: String },
+      model:      { type: String },
       latencyMs:  { type: Number },
-      firstTokenMs: { type: Number }, // streaming: time to first LLM token
-      clock: { iso: { type: String }, tz: { type: String } }, // server time the LLM was given — audit time/date answers
+      firstTokenMs: { type: Number },
+      clock: { iso: { type: String }, tz: { type: String } },
       promptTokens:  { type: Number },
       outputTokens:  { type: Number },
+      memoryFactIds: [{ type: String }], // user-memory facts the model saw for this reply (UserMemories.id)
     },
 
     // ── Modality & Voice ──────────────────────────────────────
-    // input/output mirror each other today (audio in -> audio out), but are
-    // stored separately so a degraded turn (TTS failed -> text) stays visible.
     modality: {
       input:  { type: String, enum: ['text', 'audio'] },
       output: { type: String, enum: ['text', 'audio'] },
     },
     voice: {
-      // `content` on a user turn is the raw STT transcript — never overwrite it.
-      // Confidence lets Phase 3 filter noisy transcripts out of the training set.
       stt: {
         provider:   { type: String },
         model:      { type: String },
@@ -97,41 +91,42 @@ const messageSchema = new mongoose.Schema(
         languageCode: { type: String },
         chunks:       { type: Number },
         failedChunks: { type: Number },
-        spokenText: { type: String }, // what was actually voiced (after markdown/emoji stripping)
+        spokenText: { type: String },
         latencyMs:  { type: Number },
       },
-      clientTranscript: { type: String }, // reference text from the client; `content` stays the STT transcript
+      clientTranscript: { type: String },
       degraded: { type: Boolean },
       timings: {
         sttMs:   { type: Number },
         llmMs:   { type: Number },
         llmFirstTokenMs: { type: Number },
-        ttfaMs:  { type: Number }, // time to first audio — the number the user actually feels
+        ttfaMs:  { type: Number },
         ttsMs:   { type: Number },
         totalMs: { type: Number },
       },
     },
 
     // ── Training Labels ───────────────────────────────────────
-    // Populate these via a review/feedback pipeline — gold data for fine-tuning
     training: {
-      include:       { type: Boolean, default: true },   // flag to exclude bad turns
-      quality:       { type: Number, min: 1, max: 5 },   // human-rated response quality
-      idealResponse: { type: String },                    // corrected response if quality was poor
-      flags:         [{ type: String }],                  // 'off-persona', 'wrong-language', 'too-long'
+      include:       { type: Boolean, default: true },
+      quality:       { type: Number, min: 1, max: 5 },
+      idealResponse: { type: String },
+      flags:         [{ type: String }],
     },
   },
   { timestamps: true }
 );
 
 // ── Indexes ───────────────────────────────────────────────────
-messageSchema.index({ userId: 1, createdAt: -1 });           // history fetch (user known)
-messageSchema.index({ createdAt: -1 });                      // history/gap fetch when userId is null — was a collection scan
-messageSchema.index({ sessionId: 1, createdAt: -1 });        // session replay / turn counter fallback
-messageSchema.index({ 'context.gapTier': 1 });               // re-engagement analysis
-messageSchema.index({ 'style.register': 1 });                // training set filtering by register
-messageSchema.index({ 'modality.input': 1 });                // voice vs text analysis
-messageSchema.index({ 'emotion.top': 1 });                   // emotion-based training splits
-messageSchema.index({ 'training.include': 1, 'training.quality': -1 }); // export best training data
+messageSchema.index({ userId: 1, createdAt: -1 });
+messageSchema.index({ createdAt: -1 });
+messageSchema.index({ sessionId: 1, createdAt: -1 });
+messageSchema.index({ sessionId: 1, 'context.turnIndex': 1, createdAt: 1 }); // NEW: chat open + pagination (GET /sessions/:id/messages)
+messageSchema.index({ sessionDeleted: 1, 'training.include': 1 });          // NEW: training export filter
+messageSchema.index({ 'context.gapTier': 1 });
+messageSchema.index({ 'style.register': 1 });
+messageSchema.index({ 'modality.input': 1 });
+messageSchema.index({ 'emotion.top': 1 });
+messageSchema.index({ 'training.include': 1, 'training.quality': -1 });
 
 export const Message = mongoose.model('Message', messageSchema);

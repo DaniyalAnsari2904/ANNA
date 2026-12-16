@@ -46,7 +46,7 @@ const { buildTimeContext, renderTimeBlock, isTimeQuestion, verifyClockAnswer } =
 const { detectLanguageStyle } = await import('../utils/styleDetector.js');
 const { SentenceSplitter } = await import('../utils/sentenceStream.js');
 const { detectGap } = await import('../context/gapDetector.js');
-const { nextTurnIndexes } = await import('../services/turnCounter.js');
+const { nextTurnIndexes } = await import('../context/turnCounter.js');
 const { processInteractionStream } = await import('../services/voicePipeline.js');
 
 // Real moment from the bug report: 05:56:30Z == 11:26 AM IST, Tuesday 8 Dec 2026

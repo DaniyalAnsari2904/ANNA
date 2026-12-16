@@ -5,7 +5,8 @@
   "main": "app.js",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --experimental-test-module-mocks --test --test-force-exit tests/*.test.mjs",
+    "migrate": "node scripts/migrate.js",
     "dev": "nodemon app.js",
     "start": "node app.js"
   },
@@ -30,6 +31,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.3",
     "mssql": "^12.8.4",
+    "multer": "^2.5.0",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "ws": "^8.21.0",

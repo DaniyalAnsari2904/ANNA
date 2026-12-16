@@ -5,6 +5,7 @@ import { getPool, sql } from '../config/mssql.js';
 import { signAccess } from '../utils/jwt.js';
 import { AppError } from '../utils/errors.js';
 import logger from '../utils/logger.js';
+import { syncProfile } from './userMemory.service.js';
 
 const REFRESH_TTL_DAYS = Number(process.env.REFRESH_TOKEN_TTL_DAYS ?? 30);
 const sha256 = (v) => createHash('sha256').update(v).digest('hex');
@@ -27,6 +28,10 @@ const publicUser = (r) => ({
   fullName: r.full_name,
   language: r.language,
 });
+
+// Profile -> ANNA's memory. syncProfile never throws, so login/signup can never fail because of it.
+const rememberProfile = (row) =>
+  syncProfile({ userId: row.id, fullName: row.full_name, language: row.language });
 
 const issueTokens = async (row) => {
   const user = publicUser(row);
@@ -73,6 +78,7 @@ export const signupWithPassword = async ({ email, password, fullName, language }
   const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
   const row = await createAccount({ email: normEmail(email), passwordHash, fullName, language });
   logger.info('[auth] Signup', { userId: row.id.toLowerCase(), method: 'password' });
+  await rememberProfile(row);
   return issueTokens(row);
 };
 
@@ -82,6 +88,7 @@ export const loginWithPassword = async ({ email, password }) => {
   if (!row || !row.password_hash || !ok) {
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
   }
+  await rememberProfile(row);
   return issueTokens(row);
 };
 
@@ -111,6 +118,7 @@ export const loginWithGoogle = async ({ idToken, fullName, language }) => {
     row = await createAccount({ email, googleSub: payload.sub, fullName: fullName ?? payload.name ?? null, language });
     logger.info('[auth] Signup', { userId: row.id.toLowerCase(), method: 'google' });
   }
+  await rememberProfile(row);
   return issueTokens(row);
 };
 
