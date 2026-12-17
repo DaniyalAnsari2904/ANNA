@@ -806,9 +806,9 @@ test('single-use signup QR, independent device refresh, device audio visible on 
   const credentials = { email: 'pair@example.com', password: 'pairing-test-password' };
   const signup = await postAuth('signup', { ...credentials, fullName: 'Test User' });
   assert.equal(signup.status, 201);
-  const { qrcode, qrcodeExpiresAt, user, accessToken, refreshToken } = signup.json;
+  const { qrcode, user, accessToken, refreshToken } = signup.json;
   assert.match(qrcode, /^[A-Za-z0-9_-]{43}$/);
-  assert.ok(Date.parse(qrcodeExpiresAt) > Date.now());
+  assert.equal(signup.json.qrcodeExpiresAt, undefined);
   assert.equal(signup.cache, 'no-store');
   assert.equal((await scan(user.id)).status, 400);
   assert.equal((await api('/api/biometric/me/biometrics', { token: accessToken })).status, 200);
@@ -845,7 +845,7 @@ test('single-use signup QR, independent device refresh, device audio visible on 
   assert.equal((await postAuth('refresh', { refreshToken })).status, 200);
 });
 
-test('login QR, replacement, consented embeddings, late sync, expiration and logout', async () => {
+test('login QR, replacement, consented embeddings, late sync and logout', async () => {
   const credentials = { email: 'sync@example.com', password: 'sync-test-password' };
   await postAuth('signup', credentials);
   const login = await postAuth('login', credentials);
@@ -874,9 +874,9 @@ test('login QR, replacement, consented embeddings, late sync, expiration and log
   assert.deepEqual((await sync(paired.json.accessToken)).json.embeddings, templates);
   db.prepare('DELETE FROM BiometricConsents WHERE user_id=?').run(user.id);
   assert.deepEqual((await sync(paired.json.accessToken)).json.embeddings, { face: null, voice: null });
-  const expiring = await renew();
+  const permanent = await renew();
   db.prepare("UPDATE RefreshTokens SET pair_expires_at='2000-01-01' WHERE user_id=?").run(user.id);
-  assert.equal((await scan(expiring.json.qrcode)).status, 401);
+  assert.equal((await scan(permanent.json.qrcode)).status, 200);
   const final = await renew();
   await postAuth('logout', { refreshToken });
   assert.equal((await scan(final.json.qrcode)).status, 401);

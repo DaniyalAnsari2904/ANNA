@@ -8,6 +8,7 @@ import { recordVoiceOutcome } from '../services/voiceLog.service.js';
 import * as sessions from '../services/sessionService.js';
 import { register, unregister, sendToUser } from './registry.js';
 import { isUuid, normId } from '../utils/ids.js';
+import { getPool, sql } from '../config/mssql.js';
 
 /*
  * Protocol (JSON over WebSocket)
@@ -15,7 +16,7 @@ import { isUuid, normId } from '../utils/ids.js';
  * client -> server
  *   { type: 'ping' }
  *   { type: 'text',  text, id?, sessionId? }            ('message' accepted as a legacy alias)
- *   { type: 'audio', mimeType, data (base64), id?, stream?, sessionId? }
+ *   { type: 'audio', mimeType, data (base64), id?, stream?, sessionId?, speakerUserId? }
  *       stream: true -> reply arrives as audio_chunk events + audio_end
  *   { type: 'session.new' }                             next message starts a new chat
  *
@@ -84,20 +85,42 @@ const logOutcome = (r) =>
     }))
     .catch((e) => logger.error('[ws] Voice outcome log failed', { message: e.message }));
 
-/**
- * Finds or creates the chat for this message and reserves its turn number.
- * Anonymous dev sockets (WS_ALLOW_ANON, userId is not an account id) get no stored chats:
- * they keep the old behaviour of one ad-hoc session per connection.
- */
-const prepareSession = async (ws, msg) => {
+/** Select and validate the household member identified by on-device matching. */
+const resolveSpeakerUserId = async (ws, msg) => {
+  if (msg.speakerUserId === undefined || msg.speakerUserId === null) return ws.userId;
+  const speakerUserId = normId(msg.speakerUserId);
+  if (msg.type !== 'audio' || !speakerUserId || ws.channel !== 'device' || !ws.persistSessions || !ws.householdId) {
+    throw new sessions.SessionError('INVALID_SPEAKER', 400);
+  }
+  const { recordset } = await getPool().request()
+    .input('id', sql.UniqueIdentifier, speakerUserId)
+    .input('hid', sql.UniqueIdentifier, ws.householdId)
+    .query(`SELECT id FROM Users WHERE id=@id AND household_id=@hid AND status='active'`);
+  if (!recordset[0]) throw new sessions.SessionError('INVALID_SPEAKER', 403);
+  return speakerUserId;
+};
+
+const prepareSession = async (ws, msg, userId) => {
   if (!ws.persistSessions) return { persisted: false, sessionId: ws.sessionId };
+
+  // A shared device may switch speakers between turns. Never carry one member's
+  // implicit current session over to another member.
+  if (ws.sessionUserId !== userId) {
+    const firstSpeaker = !ws.sessionUserId;
+    ws.sessionUserId = userId;
+    if (!firstSpeaker || userId !== ws.userId) {
+      ws.sessionId = null;
+      ws.resume = true;
+      ws.fresh = false;
+    }
+  }
 
   const explicit = msg.sessionId !== undefined && msg.sessionId !== null;
   if (explicit && typeof msg.sessionId !== 'string') throw new sessions.SessionError('INVALID_SESSION_ID', 400);
   // Devices (identified by a deviceId) follow the idle window; everything else stays in the connection's current chat.
   const idleMode = ws.channel === 'device' && !!ws.deviceId;
   const sticky = !explicit && (!idleMode || ws.resume) ? ws.sessionId : null;
-  const base = { userId: ws.userId, channel: ws.channel, deviceId: ws.deviceId };
+  const base = { userId, channel: ws.channel, deviceId: ws.deviceId };
 
   let s;
   try {
@@ -117,49 +140,54 @@ const prepareSession = async (ws, msg) => {
 };
 
 const withTurn = async (ws, msg, handle) => {
-  const sess = await prepareSession(ws, msg);
-  if (!sess.persisted) return handle(sess);
+  const userId = await resolveSpeakerUserId(ws, msg);
+  const sess = await prepareSession(ws, msg, userId);
+  if (!sess.persisted) return handle(sess, userId);
   return sessions.inSession(sess.sessionId, async () => {
-    const turn = await sessions.nextTurn(sess.sessionId, ws.userId);
-    return handle({ ...sess, turn, turnIndex: (turn - 1) * 2 });
+    const turn = await sessions.nextTurn(sess.sessionId, userId);
+    return handle({ ...sess, turn, turnIndex: (turn - 1) * 2 }, userId);
   });
 };
 
-const pipelineContext = (ws, sess) => ({
+const pipelineContext = (ws, sess, userId) => ({
   sessionId: sess.sessionId,
-  userId: ws.userId,
+  userId,
   ...(sess.persisted ? { turnIndex: sess.turnIndex } : {}),
 });
 
 /** Commit the saved turn before acknowledging it. Turns that were not saved to Mongo do not count. */
-const finishTurn = async (ws, sess, r) => {
+const finishTurn = async (ws, sess, r, userId) => {
   if (!sess.persisted || !r.chatResult?.userMessageId) return;
   await sessions.afterTurn({
     sessionId: sess.sessionId,
-    userId: ws.userId,
+    userId,
     channel: ws.channel,
     deviceId: ws.deviceId,
     turn: sess.turn,
     userText: r.userText,
     assistantText: r.replyText,
-    emit: (evt) => sendToUser(ws.userId, evt),
+    emit: (evt) => {
+      sendToUser(userId, evt);
+      if (userId !== ws.userId) send(ws, evt);
+    },
   });
   ws.resume = false;
   if (ws.channel === 'device') {
-    sendToUser(ws.userId, { type: 'session.activity', sessionId: sess.sessionId, channel: 'device' });
+    sendToUser(userId, { type: 'session.activity', sessionId: sess.sessionId, channel: 'device' });
+    if (userId !== ws.userId) send(ws, { type: 'session.activity', sessionId: sess.sessionId, channel: 'device' });
   }
 };
 
 /** Blocking path: one reply for the whole turn. */
-const handleInteraction = async (ws, msg, sess) => {
+const handleInteraction = async (ws, msg, sess, userId) => {
   const id = msg.id ?? undefined;
   const r = await processInteraction({
     input: msg,
-    context: pipelineContext(ws, sess),
+    context: pipelineContext(ws, sess, userId),
     runChat,
   });
 
-  await finishTurn(ws, sess, r);
+  await finishTurn(ws, sess, r, userId);
   if (r.outputModality === 'audio') {
     send(ws, {
       id,
@@ -177,11 +205,11 @@ const handleInteraction = async (ws, msg, sess) => {
 };
 
 /** Streaming path (audio in only): sends each sentence's audio as soon as it is synthesized. */
-const handleAudioStream = async (ws, msg, sess) => {
+const handleAudioStream = async (ws, msg, sess, userId) => {
   const id = msg.id ?? undefined;
   const r = await processInteractionStream({
     input: msg,
-    context: pipelineContext(ws, sess),
+    context: pipelineContext(ws, sess, userId),
     runChatStream,
     onAudioChunk: async ({ seq, text, audio }) => {
       send(ws, {
@@ -194,7 +222,7 @@ const handleAudioStream = async (ws, msg, sess) => {
     },
   });
 
-  await finishTurn(ws, sess, r);
+  await finishTurn(ws, sess, r, userId);
   send(ws, {
     id,
     type: 'audio_end', sessionId: sess.sessionId,
@@ -216,7 +244,7 @@ const routeInteraction = async (ws, msg) => {
   }
   try {
     const handle = msg?.type === 'audio' && msg.stream === true ? handleAudioStream : handleInteraction;
-    await withTurn(ws, msg ?? {}, sess => handle(ws, msg ?? {}, sess));
+    await withTurn(ws, msg ?? {}, (sess, userId) => handle(ws, msg ?? {}, sess, userId));
   } catch (err) {
     sendError(ws, msg?.id, err, 'Interaction failed');
   }

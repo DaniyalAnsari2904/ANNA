@@ -36,7 +36,6 @@ const rememberProfile = (row) =>
 
 const pairingCode = () => ({
   qrcode: randomBytes(32).toString('base64url'),
-  qrcodeExpiresAt: new Date(Date.now() + 120_000),
 });
 
 const issueTokens = async (row, { deviceId = null, pairing = false } = {}) => {
@@ -63,7 +62,7 @@ export async function renewPairingCode(userId, refreshToken) {
     .input('uid', sql.UniqueIdentifier, userId)
     .input('h', sql.Char(64), sha256(refreshToken))
     .input('pair', sql.Char(64), sha256(code.qrcode))
-    .input('until', sql.DateTime2(3), code.qrcodeExpiresAt)
+    .input('until', sql.DateTime2(3), null)
     .query(`UPDATE RefreshTokens SET pair_hash=@pair, pair_expires_at=@until
             WHERE user_id=@uid AND token_hash=@h AND device_id IS NULL
               AND revoked_at IS NULL AND expires_at > SYSUTCDATETIME()`);
@@ -78,12 +77,12 @@ export async function pairDevice(qrcode) {
     .query(`UPDATE RefreshTokens SET pair_hash=NULL, pair_expires_at=NULL
             OUTPUT inserted.user_id
             WHERE pair_hash=@pair AND device_id IS NULL AND revoked_at IS NULL
-              AND pair_expires_at > SYSUTCDATETIME() AND expires_at > SYSUTCDATETIME()`);
+              AND expires_at > SYSUTCDATETIME()`);
   const uid = recordset[0]?.user_id;
   const row = uid && (await getPool().request().input('id', sql.UniqueIdentifier, uid)
     .query(`SELECT id, household_id, email, role, full_name, language
             FROM Users WHERE id=@id AND status='active'`)).recordset[0];
-  if (!row) throw new AppError(401, 'INVALID_QRCODE', 'Invalid or expired pairing code');
+  if (!row) throw new AppError(401, 'INVALID_QRCODE', 'Invalid or already used pairing code');
   const embeddings = await deviceEmbeddings(row.id.toLowerCase());
   return { ...await issueTokens(row, { deviceId: randomUUID() }), embeddings };
 }
