@@ -76,8 +76,7 @@ export async function pairDevice(qrcode) {
     .input('pair', sql.Char(64), sha256(qrcode))
     .query(`SELECT user_id
             FROM RefreshTokens
-            WHERE pair_hash=@pair AND pair_expires_at > SYSUTCDATETIME()
-              AND device_id IS NULL AND revoked_at IS NULL
+            WHERE pair_hash=@pair AND device_id IS NULL AND revoked_at IS NULL
               AND expires_at > SYSUTCDATETIME()`);
   const uid = recordset[0]?.user_id;
   const row = uid && (await getPool().request().input('id', sql.UniqueIdentifier, uid)
