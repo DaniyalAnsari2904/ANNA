@@ -71,12 +71,13 @@ export async function renewPairingCode(userId, refreshToken) {
 }
 
 export async function pairDevice(qrcode) {
-  // Claim atomically. Even simultaneous scans can issue only one device session.
+  // Keep the QR reusable during development so repeated scans can issue sessions.
   const { recordset } = await getPool().request()
     .input('pair', sql.Char(64), sha256(qrcode))
-    .query(`UPDATE RefreshTokens SET pair_hash=NULL, pair_expires_at=NULL
-            OUTPUT inserted.user_id
-            WHERE pair_hash=@pair AND device_id IS NULL AND revoked_at IS NULL
+    .query(`SELECT user_id
+            FROM RefreshTokens
+            WHERE pair_hash=@pair AND pair_expires_at > SYSUTCDATETIME()
+              AND device_id IS NULL AND revoked_at IS NULL
               AND expires_at > SYSUTCDATETIME()`);
   const uid = recordset[0]?.user_id;
   const row = uid && (await getPool().request().input('id', sql.UniqueIdentifier, uid)
